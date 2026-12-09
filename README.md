@@ -23,7 +23,8 @@ gedacht für die Zusammenarbeit mit **Fleet Commander** von korodic (Begleitschi
   - Fracht: Inhalt, Gewicht und Wert.
 - **Flotte**: Heimatschiff, Begleitschiffe und weitere Schiffe mit deiner Crew, mit Pilot, Crew und Zustand.
   Im Detailfeld steht oben das Bild des Schiffs: anwählen, Enter öffnet ein Album der Fotos aus der Kamera des
-  Handys, Enter auf einem Bild zeigt es groß (←→ blättert), Enter übernimmt es (pro Charakter gespeichert).
+  Handys (vorne „Kein Bild“), Enter auf einem Bild zeigt es groß (←→ blättert), Enter übernimmt es (pro Charakter
+  gespeichert).
   Darunter Distanz, Direktive und Inventar. Den GRV Sprung gibt es nur auf der Taktikkarte.
 - **Crewboard**: Spalte *Crew* (ohne Schiff), dann jedes Schiff. Nach Rolle gegliedert (Piloten, Waffen, Schilde,
   Technik, Weitere), Piloten grün, „Pilot fehlt“ gelb, „+ n frei“ zum direkten Besetzen. Enter auf einem

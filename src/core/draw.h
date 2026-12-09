@@ -153,6 +153,7 @@ namespace Fleet
 		{
 			Image       image;
 			std::string label;  // instead of a picture ("No picture", "...")
+			bool        stop = false;  // the stop sign above the label ("no picture")
 		};
 		std::vector<Thumb> thumbs;  // the visible ones, from the first shown row
 		int                cols = 4, rows = 3, sel = -1;  // sel: index into thumbs

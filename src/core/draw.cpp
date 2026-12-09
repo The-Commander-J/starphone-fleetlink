@@ -207,6 +207,26 @@ namespace Fleet
 			}
 		}
 
+		// a camera (line icon): no picture yet
+		void Camera(Canvas& c, float cx, float cy, float r, Rgb col)
+		{
+			const float w = std::max(1.3f, r * 0.12f);
+			const float x0 = cx - r, x1 = cx + r, y0 = cy - r * 0.55f, y1 = cy + r * 0.7f;
+			PolyLine(c, { { x0, y0 }, { cx - r * 0.35f, y0 }, { cx - r * 0.22f, y0 - r * 0.3f }, { cx + r * 0.22f, y0 - r * 0.3f }, { cx + r * 0.35f, y0 },
+							{ x1, y0 }, { x1, y1 }, { x0, y1 } },
+				w, col);
+			Ellipse(c, cx, cy + r * 0.08f, r * 0.42f, r * 0.42f, w, col);
+			Disc(c, x1 - r * 0.28f, y0 + r * 0.25f, r * 0.08f, col);
+		}
+
+		// a stop sign (line icon): a circle with a bar across
+		void Stop(Canvas& c, float cx, float cy, float r, Rgb col)
+		{
+			const float w = std::max(1.5f, r * 0.16f);
+			Ellipse(c, cx, cy, r, r, w, col);
+			Stroke(c, cx - r * 0.7f, cy + r * 0.7f, cx + r * 0.7f, cy - r * 0.7f, w, col);
+		}
+
 		// ---- the page frame ----
 		const Image& Backdrop(int W, int H)
 		{
@@ -371,14 +391,15 @@ namespace Fleet
 				cy += int(24 * s);
 			}
 			if (p.photoSlot) {
-				const int ph = std::min(int(112 * s), iw * 9 / 16);
+				const int ph = std::min(int(150 * s), iw * 9 / 16);
 				if (!p.photo.Empty()) {
 					c.Cover(p.photo, ix, cy, iw, ph);
 					c.Frame(ix, cy, iw, ph, 1, kButtonLine);
 				} else {
 					for (int xx = ix; xx < ix + iw; xx += 6) c.Fill(xx, cy, 3, 1, kGrey), c.Fill(xx, cy + ph - 1, 3, 1, kGrey);
 					for (int yy = cy; yy < cy + ph; yy += 6) c.Fill(ix, yy, 1, 3, kGrey), c.Fill(ix + iw - 1, yy, 1, 3, kGrey);
-					c.TextCentered(ix + iw / 2, cy + ph / 2 - int(9 * s), c.Fit(p.photoEmpty, 14.0f * s, iw - 10), 14.0f * s, kDim);
+					Camera(c, float(ix + iw / 2), float(cy + ph / 2) - 14 * s, 15 * s, kDim);
+					c.TextCentered(ix + iw / 2, cy + ph / 2 + int(10 * s), c.Fit(p.photoEmpty, 14.0f * s, iw - 10), 14.0f * s, kDim);
 				}
 				if (p.photoFocus) c.Frame(ix - 3, cy - 3, iw + 6, ph + 6, std::max(2, int(2.5f * s)), kInk);
 				cy += ph + int(12 * s);
@@ -812,7 +833,7 @@ namespace Fleet
 				int       tw = (iw - gap * (cols - 1)) / cols, th = tw * 9 / 16;
 				if (th * rows + gap * (rows - 1) > ih) th = (ih - gap * (rows - 1)) / rows, tw = th * 16 / 9;
 				const int gx = ix + (iw - (tw * cols + gap * (cols - 1))) / 2;
-				if (v.picker.thumbs.empty()) c.TextCentered(ix + iw / 2, iy + ih / 2 - int(9 * s), c.Fit(v.picker.empty, 15.0f * s, iw), 15.0f * s, kDim);
+				if (!v.picker.empty.empty()) c.TextCentered(ix + iw / 2, iy + ih / 2 - int(9 * s), c.Fit(v.picker.empty, 15.0f * s, iw), 15.0f * s, kDim);
 				for (int k = 0; k < int(v.picker.thumbs.size()) && k < cols * rows; ++k) {
 					const auto& t = v.picker.thumbs[std::size_t(k)];
 					const int   x = gx + (k % cols) * (tw + gap), y = iy + (k / cols) * (th + gap);
@@ -820,7 +841,11 @@ namespace Fleet
 					if (!t.image.Empty()) c.Cover(t.image, x, y, tw, th);
 					else {
 						c.Frame(x, y, tw, th, 1, kButtonLine);
-						c.TextCentered(x + tw / 2, y + th / 2 - int(7 * s), c.Fit(t.label, 12.0f * s, tw - 6), 12.0f * s, kDim);
+						if (t.stop) {
+							Stop(c, float(x + tw / 2), float(y + th / 2) - 9 * s, std::min(13 * s, float(th) * 0.22f), kDim);
+							c.TextCentered(x + tw / 2, y + th / 2 + int(9 * s), c.Fit(t.label, 12.0f * s, tw - 6), 12.0f * s, kDim);
+						} else
+							c.TextCentered(x + tw / 2, y + th / 2 - int(7 * s), c.Fit(t.label, 12.0f * s, tw - 6), 12.0f * s, kDim);
 					}
 					if (k == v.picker.sel) c.Frame(x - 3, y - 3, tw + 6, th + 6, std::max(2, int(2.5f * s)), kInk);
 				}

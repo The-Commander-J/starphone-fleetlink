@@ -373,6 +373,7 @@ namespace
 		Shot(shot1, 0), Shot(shot2, 1);
 		app.OnEvent({ kFetch, "photos", 0, 1, nlohmann::json{ { "photos", { { { "path", shot2 }, { "taken", "today" } }, { { "path", shot1 } } } } }.dump() });
 		Save(h, a_tag + "fleet_album");
+		Key(app, kRight);  // past "no picture" (first) to the newest photo
 		Key(app, kRight);
 		Key(app, kEnter);  // large
 		Save(h, a_tag + "fleet_large");

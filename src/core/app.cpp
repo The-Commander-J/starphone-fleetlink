@@ -711,7 +711,7 @@ namespace Fleet
 		m_pickSel = 0;
 		if (const auto it = m_picture.find(a_ship.id); it != m_picture.end()) {
 			const auto at = std::find(m_photos.begin(), m_photos.end(), it->second);
-			if (at != m_photos.end()) m_pickSel = int(at - m_photos.begin());
+			if (at != m_photos.end()) m_pickSel = int(at - m_photos.begin()) + 1;  // 0 is "no picture"
 		}
 		m_host.Sound("move");
 		Redraw();
@@ -725,10 +725,10 @@ namespace Fleet
 			switch (a_key) {
 			case kLeft:
 			case kRight:
-				if (photos) m_pickSel = (m_pickSel + (a_key == kRight ? 1 : photos - 1)) % photos;
+				if (photos) m_pickSel = (m_pickSel - 1 + (a_key == kRight ? 1 : photos - 1)) % photos + 1;
 				break;
 			case kEnter:
-				if (m_pickSel < photos) m_picture[m_pickShip] = m_photos[std::size_t(m_pickSel)];
+				if (m_pickSel >= 1 && m_pickSel <= photos) m_picture[m_pickShip] = m_photos[std::size_t(m_pickSel - 1)];
 				SaveCharacter();
 				m_pick = m_pickLarge = false;
 				m_host.Sound("ok");
@@ -743,7 +743,7 @@ namespace Fleet
 			Redraw();
 			return 1;
 		}
-		// the album: the photos, then "no picture"
+		// the album: "no picture" first, then the photos
 		const int n = photos + 1, cols = 4;
 		switch (a_key) {
 		case kLeft: m_pickSel = std::max(0, m_pickSel - 1); break;
@@ -753,7 +753,7 @@ namespace Fleet
 			break;
 		case kDown: m_pickSel = std::min(n - 1, m_pickSel + cols); break;
 		case kEnter:
-			if (m_pickSel < photos) {
+			if (m_pickSel > 0) {
 				m_pickLarge = true;
 				break;
 			}
@@ -1451,7 +1451,7 @@ namespace Fleet
 			p.fields = ShipFields(sh, false);
 			p.photoSlot = true;
 			p.photoFocus = m_fleetField == 0 && !m_pick;
-			p.photoEmpty = T("+ Bild wählen", "+ Choose picture");
+			p.photoEmpty = T("Bild wählen", "Choose picture");
 			if (const auto it = m_picture.find(sh.id); it != m_picture.end()) {
 				if (const Image* img = Picture(it->second)) p.photo = *img;
 				else p.photoEmpty = T("Bild fehlt", "Picture missing");
@@ -1465,25 +1465,27 @@ namespace Fleet
 			const ShipInfo* sh = Ship(m_pickShip);
 			pk.title = Upper(T("Bild für ", "Picture for ") + (sh ? sh->name : std::string("?")));
 			const int n = int(m_photos.size());
-			pk.counter = m_pickSel < n ? std::to_string(m_pickSel + 1) + " / " + std::to_string(n) : std::to_string(n) + T(" Fotos", " photos");
-			if (m_pickLarge && m_pickSel < n) {
-				const std::string& path = m_photos[std::size_t(m_pickSel)];
+			pk.counter = m_pickSel > 0 ? std::to_string(m_pickSel) + " / " + std::to_string(n) : std::to_string(n) + T(" Fotos", " photos");
+			if (m_pickLarge && m_pickSel > 0 && m_pickSel <= n) {
+				const std::string& path = m_photos[std::size_t(m_pickSel - 1)];
 				if (const Image* img = Picture(path)) pk.photo = *img;
 				else pk.empty = m_images.count(path) ? T("Bild nicht lesbar", "Cannot read the picture") : T("Lädt ...", "Loading ...");
 			} else {
-				// the rows around the selection; the last tile takes the picture away
+				// the rows around the selection; the first tile takes the picture away
 				const int first = std::max(0, m_pickSel / pk.cols - (pk.rows - 1)) * pk.cols;
 				for (int i = first; i <= n && i < first + pk.cols * pk.rows; ++i) {
 					PhotoPicker::Thumb t;
-					if (i < n) {
-						if (const Image* img = Picture(m_photos[std::size_t(i)], true)) t.image = *img;
-						else t.label = "...";
-					} else
+					if (i == 0) {
 						t.label = T("Kein Bild", "No picture");
+						t.stop = true;
+					} else if (const Image* img = Picture(m_photos[std::size_t(i - 1)], true))
+						t.image = *img;
+					else
+						t.label = "...";
 					pk.thumbs.push_back(std::move(t));
 				}
 				pk.sel = m_pickSel - first;
-				if (!n) pk.thumbs.clear(), pk.empty = T("Noch keine Fotos. Nimm mit der Kamera des Handys eins auf.", "No photos yet. Take one with the phone's camera.");
+				if (!n) pk.empty = T("Noch keine Fotos. Nimm mit der Kamera des Handys eins auf.", "No photos yet. Take one with the phone's camera.");
 			}
 		}
 		const std::string back = T("Rücktaste", "Backspace");
