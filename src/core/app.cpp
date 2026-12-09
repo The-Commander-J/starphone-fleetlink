@@ -30,8 +30,16 @@ namespace Fleet
 
 		std::string Upper(std::string a_text)
 		{
-			for (auto& ch : a_text)
+			for (std::size_t i = 0; i < a_text.size(); ++i) {
+				char& ch = a_text[i];
 				if (ch >= 'a' && ch <= 'z') ch = char(ch - 'a' + 'A');
+				// ä ö ü (UTF-8 C3 A4 / B6 / BC) -> Ä Ö Ü
+				else if (uint8_t(ch) == 0xC3 && i + 1 < a_text.size()) {
+					const uint8_t n = uint8_t(a_text[i + 1]);
+					if (n == 0xA4 || n == 0xB6 || n == 0xBC) a_text[i + 1] = char(n - 0x20);
+					++i;
+				}
+			}
 			return a_text;
 		}
 
@@ -47,11 +55,22 @@ namespace Fleet
 			}
 		}
 
-		// the fields of a ship's panel: 0 distance, 1 directive, 2 inventory, 3 GRV jump
-		std::vector<int> FieldKinds(const ShipInfo& a_ship)
+		bool IsPicturePath(const std::string& a_text)
 		{
-			if (a_ship.home) return { 2 };
-			return { 0, 1, 2, 3 };
+			const std::string l = Lower(a_text);
+			for (const char* ext : { ".png", ".jpg", ".jpeg", ".bmp", ".dds" })
+				if (EndsWith(l, ext)) return true;
+			return false;
+		}
+
+		// every string in the answer that names a picture file, in order
+		void CollectPaths(const nlohmann::json& a_j, std::vector<std::string>& a_out)
+		{
+			if (a_j.is_string()) {
+				const auto t = a_j.get<std::string>();
+				if (IsPicturePath(t) && std::find(a_out.begin(), a_out.end(), t) == a_out.end()) a_out.push_back(t);
+			} else if (a_j.is_array() || a_j.is_object())
+				for (const auto& v : a_j) CollectPaths(v, a_out);
 		}
 
 		constexpr int kMaxMenuItems = 7;
@@ -117,9 +136,13 @@ namespace Fleet
 		}
 		m_distance.clear();
 		m_directive.clear();
+		m_picture.clear();
 		const auto j = nlohmann::json::parse(text, nullptr, false);
 		if (j.is_object()) {
 			try {
+				if (j.contains("picture") && j["picture"].is_object())
+					for (const auto& [k, v] : j["picture"].items())
+						if (const uint32_t id = ParseHex(k); id && v.is_string()) m_picture[id] = v.get<std::string>();
 				for (const auto& [key, map] : { std::pair<const char*, std::map<uint32_t, int>*>{ "distance", &m_distance }, { "directive", &m_directive } })
 					if (j.contains(key) && j[key].is_object())
 						for (const auto& [k, v] : j[key].items())
@@ -137,6 +160,8 @@ namespace Fleet
 		nlohmann::json j = { { "v", 1 }, { "distance", nlohmann::json::object() }, { "directive", nlohmann::json::object() } };
 		for (const auto& [id, v] : m_distance) j["distance"][Hex8(id)] = v;
 		for (const auto& [id, v] : m_directive) j["directive"][Hex8(id)] = v;
+		j["picture"] = nlohmann::json::object();
+		for (const auto& [id, v] : m_picture) j["picture"][Hex8(id)] = v;
 		const std::string text = j.dump();
 		m_host.StoreSet(kCharacter, "fleet", &text);
 	}
@@ -350,7 +375,7 @@ namespace Fleet
 		ShipInfo info;
 		if (const ShipInfo* s = Ship(c->id)) info = *s;
 		else info.id = c->id, info.name = c->name;
-		const auto kinds = FieldKinds(info);
+		const auto kinds = FieldKinds(info, true);
 		if (a_key == kBack) {
 			m_field = -1;
 			m_host.Sound("move");
@@ -365,7 +390,7 @@ namespace Fleet
 			return 1;
 		}
 		m_fleetField = m_field;  // the same handler as the fleet page
-		const int r = ShipFieldKey(info, a_key);
+		const int r = ShipFieldKey(info, a_key, true);
 		m_field = m_fleetField;
 		return r;
 	}
@@ -546,10 +571,17 @@ namespace Fleet
 		return out;
 	}
 
-	std::vector<Field> App::ShipFields(const ShipInfo& a_ship) const
+	// 0 distance, 1 directive, 2 inventory, 3 GRV jump (the map only), 4 picture (the fleet page only)
+	std::vector<int> App::FieldKinds(const ShipInfo& a_ship, bool a_map) const
+	{
+		if (a_map) return a_ship.home ? std::vector<int>{ 2 } : std::vector<int>{ 0, 1, 2, 3 };
+		return a_ship.home ? std::vector<int>{ 2, 4 } : std::vector<int>{ 0, 1, 2, 4 };
+	}
+
+	std::vector<Field> App::ShipFields(const ShipInfo& a_ship, bool a_map) const
 	{
 		std::vector<Field> out;
-		for (const int k : FieldKinds(a_ship)) {
+		for (const int k : FieldKinds(a_ship, a_map)) {
 			Field f;
 			switch (k) {
 			case 0:
@@ -567,6 +599,10 @@ namespace Fleet
 				f.value = T("Inventar", "Inventory");
 				f.button = true;
 				break;
+			case 4:
+				f.value = m_picture.count(a_ship.id) ? T("Bild ändern", "Change picture") : T("Bild wählen", "Choose picture");
+				f.button = true;
+				break;
 			default:
 				f.value = T("GRV Sprung", "GRV Jump");
 				f.button = true;
@@ -577,9 +613,9 @@ namespace Fleet
 		return out;
 	}
 
-	int App::ShipFieldKey(const ShipInfo& a_ship, int a_key)
+	int App::ShipFieldKey(const ShipInfo& a_ship, int a_key, bool a_map)
 	{
-		const auto kinds = FieldKinds(a_ship);
+		const auto kinds = FieldKinds(a_ship, a_map);
 		if (m_fleetField < 0 || m_fleetField >= int(kinds.size())) return 1;
 		const int kind = kinds[std::size_t(m_fleetField)];
 		Config::Args a;
@@ -615,6 +651,10 @@ namespace Fleet
 			if (Run(Cmd::kInventory, a)) m_host.Sound("ok");
 			return 1;
 		}
+		if (a_key == kEnter && kind == 4) {
+			OpenPicker(a_ship);
+			return 1;
+		}
 		if (a_key == kEnter && kind == 3) {
 			if (!m_config.Has(Cmd::kJump)) {
 				NotSetUp(Cmd::kJump);
@@ -626,6 +666,76 @@ namespace Fleet
 				T("Abbrechen", "Cancel"));
 			return 1;
 		}
+		return 1;
+	}
+
+	// ---- ship pictures ----
+
+	void App::ParsePhotos(const std::string& a_json)
+	{
+		m_photos.clear();
+		const auto j = nlohmann::json::parse(a_json, nullptr, false);
+		if (!j.is_discarded()) CollectPaths(j, m_photos);
+		m_host.Log("photos: " + std::to_string(m_photos.size()) + (m_photos.empty() ? std::string() : " (first: " + m_photos.front() + ")") +
+				   (m_photos.empty() ? " answer: " + a_json.substr(0, 300) : std::string()));
+	}
+
+	const Image* App::Picture(const std::string& a_path)
+	{
+		if (const auto it = m_images.find(a_path); it != m_images.end()) return it->second.Empty() ? nullptr : &it->second;
+		if (m_loading.count(a_path)) return nullptr;
+		// read and scale on the worker (a screenshot takes a moment), then show it
+		m_loading.insert(a_path);
+		m_host.Post([this, a_path]() -> std::function<void()> {
+			Image img;
+			if (const auto bytes = ReadFile(PathFromUtf8(a_path), 64u << 20); !bytes || !DecodeFit(*bytes, 960, 540, img)) img = {};
+			return [this, a_path, img]() {
+				m_images[a_path] = img;
+				m_loading.erase(a_path);
+				if (img.Empty()) m_host.Log("picture cannot be read: " + a_path);
+				Redraw();
+			};
+		});
+		// a host that runs jobs at once (the tests) has it already
+		if (const auto it = m_images.find(a_path); it != m_images.end()) return it->second.Empty() ? nullptr : &it->second;
+		return nullptr;
+	}
+
+	void App::OpenPicker(const ShipInfo& a_ship)
+	{
+		m_host.Fetch("photos", "photos");  // the newest list (answers as kFetch)
+		m_pick = true;
+		m_pickShip = a_ship.id;
+		m_pickSel = 0;
+		if (const auto it = m_picture.find(a_ship.id); it != m_picture.end()) {
+			const auto at = std::find(m_photos.begin(), m_photos.end(), it->second);
+			if (at != m_photos.end()) m_pickSel = int(at - m_photos.begin());
+		}
+		m_host.Sound("move");
+		Redraw();
+	}
+
+	int App::PickerKey(int a_key)
+	{
+		const int n = int(m_photos.size()) + 1;  // the last: no picture
+		switch (a_key) {
+		case kLeft:
+		case kUp: m_pickSel = (m_pickSel + n - 1) % n; break;
+		case kRight:
+		case kDown: m_pickSel = (m_pickSel + 1) % n; break;
+		case kEnter:
+			if (m_pickSel < int(m_photos.size())) m_picture[m_pickShip] = m_photos[std::size_t(m_pickSel)];
+			else m_picture.erase(m_pickShip);
+			SaveCharacter();
+			m_pick = false;
+			m_host.Sound("ok");
+			Redraw();
+			return 1;
+		case kBack: m_pick = false; break;
+		default: return 0;
+		}
+		m_host.Sound("move");
+		Redraw();
 		return 1;
 	}
 
@@ -641,11 +751,12 @@ namespace Fleet
 		}
 		m_fleetSel = std::clamp(m_fleetSel, 0, int(ships.size()) - 1);
 		const ShipInfo& ship = *ships[std::size_t(m_fleetSel)];
-		const int       fields = int(FieldKinds(ship).size());
+		if (m_pick) return PickerKey(a_key);
+		const int       fields = int(FieldKinds(ship, false).size());
 		if (m_fleetField >= 0) {
 			if (a_key == kBack) m_fleetField = -1;
 			else if (a_key == kUp || a_key == kDown) m_fleetField = std::clamp(m_fleetField + (a_key == kDown ? 1 : -1), 0, fields - 1);
-			else return ShipFieldKey(ship, a_key);
+			else return ShipFieldKey(ship, a_key, false);
 			m_host.Sound("move");
 			Redraw();
 			return 1;
@@ -966,6 +1077,8 @@ namespace Fleet
 				return 0;
 			}
 			m_view = m_optionsFromPhone ? View::kOptions : View::kHome;
+			m_pick = false;
+			m_host.Fetch("photos", "photos");
 			Refresh(true);
 			m_host.SetTimer("tick", 1000, true);
 			m_host.SetTimer("anim", 100, true);  // the map moves with the ships; warnings blink
@@ -996,6 +1109,12 @@ namespace Fleet
 				++m_anim;
 				if (m_anim % 2 == 0) Refresh(false);  // positions five times a second
 				Redraw();
+			}
+			return 0;
+		case kFetch:
+			if (ev.target == "photos" && ev.value == 1) {
+				ParsePhotos(ev.text);
+				if (m_shown && m_pick) Redraw();
 			}
 			return 0;
 		case kDialog:
@@ -1034,6 +1153,8 @@ namespace Fleet
 		m_skills = false;
 		m_mapSel = 0;
 		m_field = m_fleetField = -1;
+		m_picture.clear();
+		m_pick = false;
 	}
 
 	// ---- drawing ----
@@ -1221,7 +1342,7 @@ namespace Fleet
 				ShipInfo info;
 				if (const ShipInfo* si = Ship(c->id)) info = *si;
 				else info.id = c->id, info.name = c->name;
-				p.fields = ShipFields(info);
+				p.fields = ShipFields(info, true);
 				p.field = m_field;
 				if (m_field < 0) p.hint = T("Enter: Befehle für ", "Enter: orders for ") + c->name;
 			} else if (Attackable(*c))
@@ -1295,12 +1416,30 @@ namespace Fleet
 				p.facts.push_back({ "Pilot", pilot ? pilot->name : T("fehlt", "missing") });
 			}
 			p.facts.push_back({ "Crew", crewCount(sh) });
-			p.fields = ShipFields(sh);
+			p.fields = ShipFields(sh, false);
+			if (const auto it = m_picture.find(sh.id); it != m_picture.end())
+				if (const Image* img = Picture(it->second)) p.photo = *img;
 			p.field = m_fleetField;
 			if (m_fleetField < 0) p.hint = T("Enter: Befehle", "Enter: orders");
 		}
+		if (m_pick) {
+			PhotoPicker& pk = s.picker;
+			pk.open = true;
+			const ShipInfo* sh = Ship(m_pickShip);
+			pk.title = Upper(T("Bild für ", "Picture for ") + (sh ? sh->name : std::string("?")));
+			const int n = int(m_photos.size());
+			pk.counter = m_pickSel < n ? std::to_string(m_pickSel + 1) + " / " + std::to_string(n) : T("Kein Bild", "No picture");
+			if (m_pickSel < n) {
+				if (const Image* img = Picture(m_photos[std::size_t(m_pickSel)])) pk.photo = *img;
+				else pk.empty = m_images.count(m_photos[std::size_t(m_pickSel)]) ? T("Bild nicht lesbar", "Cannot read the picture") : T("Lädt ...", "Loading ...");
+			} else
+				pk.empty = n ? T("Kein Bild verwenden", "Use no picture")
+							 : T("Noch keine Fotos. Nimm mit der Kamera des Handys eins auf.", "No photos yet. Take one with the phone's camera.");
+		}
 		const std::string back = T("Rücktaste", "Backspace");
-		if (m_fleetField >= 0)
+		if (m_pick)
+			s.prompts = { { kArrowsLR, T("Blättern", "Browse") }, { "Enter", T("Übernehmen", "Use") }, { back, T("Abbrechen", "Cancel") } };
+		else if (m_fleetField >= 0)
 			s.prompts = { { kArrowsUD, T("Feld", "Field") }, { kArrowsLR, T("Ändern", "Change") }, { "Enter", T("Ausführen", "Run") }, { back, T("Liste", "List") } };
 		else
 			s.prompts = { { kArrowsUD, T("Schiff", "Ship") }, { "Enter", T("Befehle", "Orders") }, { back, T("Zurück", "Back") } };

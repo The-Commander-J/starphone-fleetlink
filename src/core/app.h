@@ -52,6 +52,8 @@ namespace Fleet
 		virtual void Ships(std::vector<ShipInfo>& a_ships, std::vector<CrewMember>& a_crew) = 0;
 		// a held Ctrl on the PC (the phone passes only its six keys): every name on the map while it is held
 		virtual bool CtrlHeld() { return false; }
+		// the phone's data as JSON (kFetch answers): "photos" lists the pictures taken with the phone
+		virtual void Fetch(const std::string&, const std::string&) {}
 		virtual void Console(const std::string& a_line) = 0;
 		virtual bool FormId(const std::string& a_editorId, uint32_t& a_id) = 0;
 		virtual bool GlobalValue(const std::string&, float&) { return false; }
@@ -137,8 +139,17 @@ namespace Fleet
 		// ---- the fleet and the board ----
 		std::vector<const ShipInfo*> FleetShips() const;  // home ship first, then the fleet, then the others
 		int                          FleetKey(int a_key);
-		std::vector<Field>           ShipFields(const ShipInfo& a_ship) const;
-		int                          ShipFieldKey(const ShipInfo& a_ship, int a_key);
+		// a ship's fields: on the map distance, directive, inventory, GRV jump; on the fleet page distance, directive,
+		// inventory, picture
+		std::vector<int>             FieldKinds(const ShipInfo& a_ship, bool a_map) const;
+		std::vector<Field>           ShipFields(const ShipInfo& a_ship, bool a_map) const;
+		int                          ShipFieldKey(const ShipInfo& a_ship, int a_key, bool a_map);
+
+		// ship pictures from the phone's photos (paths, per character)
+		void         ParsePhotos(const std::string& a_json);
+		const Image* Picture(const std::string& a_path);  // nullptr while it loads (or when it cannot be read)
+		void         OpenPicker(const ShipInfo& a_ship);
+		int          PickerKey(int a_key);
 
 		struct BoardCard
 		{
@@ -186,6 +197,14 @@ namespace Fleet
 		bool                     m_charLoaded = false;
 		std::map<uint32_t, int>  m_distance;   // ship -> metres (set through Fleet Link)
 		std::map<uint32_t, int>  m_directive;  // ship -> Directive
+		std::map<uint32_t, std::string> m_picture;  // ship -> photo path
+
+		std::vector<std::string>        m_photos;  // the phone's photos, newest first
+		std::map<std::string, Image>    m_images;  // decoded pictures (empty: unreadable)
+		std::set<std::string>           m_loading;
+		bool                            m_pick = false;
+		int                             m_pickSel = 0;  // m_photos.size(): no picture
+		uint32_t                        m_pickShip = 0;
 
 		SpaceView               m_space;
 		std::vector<ShipInfo>   m_ships;

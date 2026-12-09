@@ -22,6 +22,8 @@ gedacht für die Zusammenarbeit mit **Fleet Commander** von korodic (Begleitschi
   - Enter auf einem Begleitschiff: Distanz und Direktive (←→), Inventar, GRV Sprung.
   - Fracht: Inhalt, Gewicht und Wert.
 - **Flotte**: Heimatschiff, Begleitschiffe und weitere Schiffe mit deiner Crew, mit Pilot, Crew und Zustand.
+  Befehle: Distanz, Direktive, Inventar und *Bild wählen*: ein Foto aus der Kamera des Handys als Bild des Schiffs
+  im Detailfeld (←→ blättert, pro Charakter gespeichert). Den GRV Sprung gibt es nur auf der Taktikkarte.
 - **Crewboard**: Spalte *Crew* (ohne Schiff), dann jedes Schiff. Nach Rolle gegliedert (Piloten, Waffen, Schilde,
   Technik, Weitere), Piloten grün, „Pilot fehlt“ gelb, „+ n frei“ zum direkten Besetzen. Enter auf einem
   Crewmitglied: stationieren / vom Schiff nehmen, Als Pilot einsetzen, Fähigkeiten (Sterne), Entlassen.

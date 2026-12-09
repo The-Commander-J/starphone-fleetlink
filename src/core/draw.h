@@ -105,6 +105,7 @@ namespace Fleet
 		float                                                   hull = -2, shield = -2;  // -2: no bar, -1 unknown
 		std::string                                             shieldText;  // instead of the shield bar ("ausgefallen")
 		std::string                                             hullLabel = "Hull", shieldLabel = "Shield";
+		Image                                                   photo;  // the ship's picture under its name (empty: none)
 		std::vector<std::pair<std::string, std::vector<Line>>> sections;    // ANGEGRIFFEN VON, ZIEL, INHALT
 		std::vector<std::pair<std::string, std::string>>        facts;       // label, value (Gewicht, Wert)
 		std::vector<Field>                                      fields;
@@ -139,6 +140,14 @@ namespace Fleet
 		bool        home = false, dashed = false;
 	};
 
+	// choosing a ship's picture from the phone's photos: one at a time, left / right
+	struct PhotoPicker
+	{
+		bool        open = false;
+		std::string title, counter, empty;  // empty: shown instead of a picture ("no picture", "loading")
+		Image       photo;
+	};
+
 	struct FleetScene
 	{
 		std::string          header, right;
@@ -148,6 +157,7 @@ namespace Fleet
 		std::vector<Button>  actions;
 		int                  action = -1;  // the focused action (-1: the list)
 		Menu                 menu;
+		PhotoPicker          picker;
 		Prompts              prompts;
 		std::string          empty;
 	};

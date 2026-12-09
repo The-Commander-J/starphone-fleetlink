@@ -22,6 +22,8 @@
 #include <map>
 #include <string>
 
+#include <nlohmann/json.hpp>
+
 using namespace Fleet;
 
 namespace
@@ -81,6 +83,8 @@ namespace
 		}
 		void Ships(std::vector<ShipInfo>& s, std::vector<CrewMember>& c) override { s = ships, c = crew; }
 		bool CtrlHeld() override { return ctrl; }
+		std::string lastFetch;
+		void        Fetch(const std::string& k, const std::string&) override { lastFetch = k; }
 		void Console(const std::string& l) override { console.push_back(l); }
 		bool FormId(const std::string&, uint32_t& id) override
 		{
@@ -122,6 +126,27 @@ namespace
 		c.x = x, c.y = y, c.z = z, c.hull = hull, c.shield = shield, c.target = target, c.pilot = pilot;
 		c.combat = side == Side::kEnemy;
 		return c;
+	}
+
+	// a made-up screenshot: a ship against a nebula
+	void Shot(const std::string& a_path, int a_kind)
+	{
+		const int                w = 640, h = 360;
+		std::vector<uint8_t>     px(std::size_t(w) * h * 4);
+		for (int y = 0; y < h; ++y)
+			for (int x = 0; x < w; ++x) {
+				uint8_t* p = &px[(std::size_t(y) * w + x) * 4];
+				const float n = std::sin(float(x) * 0.013f + float(y) * 0.02f) * 0.5f + 0.5f;
+				p[0] = uint8_t(20 + (a_kind ? 70 : 30) * n), p[1] = uint8_t(18 + 25 * n), p[2] = uint8_t(40 + (a_kind ? 40 : 90) * n), p[3] = 255;
+				if ((x * 7 + y * 13) % 997 == 0) p[0] = p[1] = p[2] = 230;
+				// the hull: a long wedge
+				const float cx = 320, cy = 190, dx = (float(x) - cx) / 210.0f, dy = (float(y) - cy) / 34.0f;
+				if (std::fabs(dy) < 1.0f - std::fabs(dx) * 0.7f && std::fabs(dx) < 1.0f) {
+					const uint8_t g = uint8_t(120 + 60 * (1 - std::fabs(dy)));
+					p[0] = g, p[1] = g, p[2] = uint8_t(g + 10);
+				}
+			}
+		stbi_write_png(a_path.c_str(), w, h, 4, px.data(), w * 4);
 	}
 
 	Skill Sk(const char* name, int rank) { return Skill{ name, rank, RoleOf(name) }; }
@@ -337,13 +362,25 @@ namespace
 		Key(app, kDown);
 		Key(app, kEnter);
 		Save(h, a_tag + "fleet_orders");
+		// no GRV jump here (the map has it): the last field chooses the ship's picture from the phone's photos
 		Key(app, kDown);
 		Key(app, kDown);
 		Key(app, kDown);
 		h.dialogTag.clear();
-		Key(app, kEnter);  // GRV jump: not set up
-		CHECK(h.dialogTag == "info");
+		Key(app, kEnter);
+		CHECK(h.dialogTag.empty());
+		CHECK(h.lastFetch == "photos");
+		const std::string shots = Utf8(g_scratch / "shots");
+		std::filesystem::create_directories(shots);
+		const std::string shot1 = shots + "/Photo_0001.png", shot2 = shots + "/Photo_0002.png";
+		Shot(shot1, 0), Shot(shot2, 1);
+		app.OnEvent({ kFetch, "photos", 0, 1, nlohmann::json{ { "photos", { { { "path", shot2 }, { "taken", "today" } }, { { "path", shot1 } } } } }.dump() });
+		Save(h, a_tag + "fleet_picker");
+		Key(app, kRight);
+		Key(app, kEnter);
+		CHECK(h.store[kCharacter]["fleet"].find("Photo_0001.png") != std::string::npos);
 		Key(app, kBack);
+		Save(h, a_tag + "fleet_picture");
 		Key(app, kBack);
 
 		// the crew board

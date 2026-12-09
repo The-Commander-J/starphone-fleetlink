@@ -370,6 +370,12 @@ namespace Fleet
 				c.Text(ix, cy, c.Fit(p.sub, 13.5f * s, iw), 13.5f * s, kDim);
 				cy += int(24 * s);
 			}
+			if (!p.photo.Empty()) {
+				const int ph = std::min(int(70 * s), iw / 2);
+				c.Cover(p.photo, ix, cy, iw, ph);
+				c.Frame(ix, cy, iw, ph, 1, kButtonLine);
+				cy += ph + int(10 * s);
+			}
 			const int lw = int(92 * s);
 			auto      bar = [&](const std::string& a_label, float v, Rgb col, const std::string& a_text) {
                 c.Text(ix, cy, a_label, 14.0f * s, kDim);
@@ -769,6 +775,29 @@ namespace Fleet
 		if (v.menu.open) {
 			Shade(c, 0, g.headerBottom, W, g.promptTop - g.headerBottom);
 			DrawMenu(c, g, v.menu, g.pad + listW / 2, top + int(50 * s), std::min(W - 2 * g.pad, int(360 * s)));
+		}
+		if (v.picker.open) {
+			Shade(c, 0, g.headerBottom, W, g.promptTop - g.headerBottom);
+			const int bx = g.pad, bw = W - 2 * g.pad, by = top, bh = bottom - top;
+			c.Fill(bx, by, bw, bh, Rgb{ 24, 32, 43 });
+			c.Frame(bx, by, bw, bh, std::max(2, int(2 * s)), kInk);
+			const int pad = int(14 * s);
+			const int cw = c.TextWidth(v.picker.counter, 13.0f * s);
+			c.Text(bx + pad, by + int(11 * s), c.Fit(v.picker.title, 12.0f * s, bw - 3 * pad - cw), 12.0f * s, kDim);
+			c.Text(bx + bw - pad - cw, by + int(10 * s), v.picker.counter, 13.0f * s, kInk);
+			// the picture as large as the box allows, in the panel's shape (wide)
+			const int ix = bx + pad, iy = by + int(36 * s), iw = bw - 2 * pad, ih = bh - int(36 * s) - pad;
+			const int arrowW = int(22 * s);
+			if (!v.picker.photo.Empty()) {
+				const float k = std::min(float(iw - 2 * arrowW) / float(v.picker.photo.w), float(ih) / float(v.picker.photo.h));
+				const int   pw = std::max(1, int(float(v.picker.photo.w) * k)), ph = std::max(1, int(float(v.picker.photo.h) * k));
+				c.Cover(v.picker.photo, ix + (iw - pw) / 2, iy + (ih - ph) / 2, pw, ph);
+			} else {
+				c.Frame(ix + arrowW, iy, iw - 2 * arrowW, ih, 1, kButtonLine);
+				c.TextCentered(ix + iw / 2, iy + ih / 2 - int(9 * s), c.Fit(v.picker.empty, 15.0f * s, iw - 2 * arrowW - 10), 15.0f * s, kDim);
+			}
+			c.Text(ix, iy + ih / 2 - int(12 * s), "<", 22.0f * s, kInk);
+			c.Text(ix + iw - c.TextWidth(">", 22.0f * s), iy + ih / 2 - int(12 * s), ">", 22.0f * s, kInk);
 		}
 		DrawPrompts(c, g, v.prompts);
 		return c.Take();
