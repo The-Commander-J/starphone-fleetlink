@@ -1,0 +1,448 @@
+// Tests for the Fleet Link core: the settings file, the ship frame, skills and the app driven through a fake phone
+// and game.
+//
+//   FleetTest <scratch folder> [font file]
+//
+// Pictures of every view are written to the scratch folder (fleet_*.png). Exit code 0 = all passed.
+
+#include "core/app.h"
+#include "core/util.h"
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#if __has_include(<stb_image_write.h>)
+#	include <stb_image_write.h>
+#else
+#	include <stb/stb_image_write.h>
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <map>
+#include <string>
+
+using namespace Fleet;
+
+namespace
+{
+	int g_failed = 0, g_checks = 0;
+
+#define CHECK(cond)                                                       \
+	do {                                                                  \
+		++g_checks;                                                       \
+		if (!(cond)) {                                                    \
+			++g_failed;                                                   \
+			std::printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+		}                                                                 \
+	} while (0)
+
+	std::filesystem::path g_scratch;
+
+	struct FakeHost : Host
+	{
+		std::string                        page, dialogTag, dialogText, lastSound;
+		std::map<std::string, std::string> store[2];
+		bool                               character = true, german = true, ctrl = false;
+		SpaceView                          space;
+		std::vector<ShipInfo>              ships;
+		std::vector<CrewMember>            crew;
+		std::vector<std::string>           console;
+		std::map<std::string, uint32_t>    timers;
+		int                                w = 636, h = 566;  // the test phone (docs/display-masse.md)
+		Image                              screen;
+		std::string                        dir;
+
+		void SetPage(const std::string& a_json) override { page = a_json; }
+		void SetImage(const std::string& a_name, const Image* a_image) override
+		{
+			if (a_name == "screen" && a_image) screen = *a_image;
+		}
+		bool StoreGet(int s, const std::string& k, std::string& v) override
+		{
+			if (s == kCharacter && !character) return false;
+			const auto it = store[s].find(k);
+			if (it == store[s].end()) return false;
+			v = it->second;
+			return true;
+		}
+		bool StoreSet(int s, const std::string& k, const std::string* v) override
+		{
+			if (s == kCharacter && !character) return false;
+			if (v) store[s][k] = *v;
+			else store[s].erase(k);
+			return true;
+		}
+		bool Space(const Config&, bool, SpaceView& out) override
+		{
+			if (!character) return false;
+			out = space;
+			return true;
+		}
+		void Ships(std::vector<ShipInfo>& s, std::vector<CrewMember>& c) override { s = ships, c = crew; }
+		bool CtrlHeld() override { return ctrl; }
+		void Console(const std::string& l) override { console.push_back(l); }
+		bool FormId(const std::string&, uint32_t& id) override
+		{
+			id = 0;
+			return false;
+		}
+		void SetTimer(const std::string& t, uint32_t ms, bool) override { timers[t] = ms; }
+		void Dialog(const std::string& tag, const std::string&, const std::string& text, const std::string&, const std::string&) override
+		{
+			dialogTag = tag;
+			dialogText = text;
+		}
+		void Sound(const std::string& s) override { lastSound = s; }
+		bool PreferGerman() override { return german; }
+		void Post(Job j) override
+		{
+			if (auto then = j()) then();
+		}
+		void        Log(const std::string& t) override { std::printf("  log: %s\n", t.c_str()); }
+		void        CanvasSize(int& a_w, int& a_h) override { a_w = w, a_h = h; }
+		std::string DataDir() override { return dir; }
+	};
+
+	int  Key(App& a, int k) { return a.OnEvent({ kKeyEvent, "", k, 0, "" }); }
+	void Tick(App& a) { a.OnEvent({ kTimer, "tick", 0, 0, "" }); }
+	void Open(App& a, const std::string& target = "") { a.OnEvent({ kOpen, target, 0, 0, "" }); }
+	void Dialog(App& a, const std::string& tag, int v) { a.OnEvent({ kDialog, tag, 0, v, "" }); }
+
+	void Save(const FakeHost& h, const std::string& a_name)
+	{
+		const auto path = Utf8(g_scratch / ("fleet_" + a_name + ".png"));
+		stbi_write_png(path.c_str(), h.screen.w, h.screen.h, 4, h.screen.rgba.data(), h.screen.w * 4);
+	}
+
+	Contact Ship(uint32_t id, const char* name, Side side, float x, float y, float z, float hull, float shield, uint32_t target = 0, const char* pilot = "")
+	{
+		Contact c;
+		c.id = id, c.name = name, c.kind = Kind::kShip, c.side = side;
+		c.x = x, c.y = y, c.z = z, c.hull = hull, c.shield = shield, c.target = target, c.pilot = pilot;
+		c.combat = side == Side::kEnemy;
+		return c;
+	}
+
+	Skill Sk(const char* name, int rank) { return Skill{ name, rank, RoleOf(name) }; }
+
+	// a fight in orbit: two escorts, three raiders, a hauler, a station, cargo and the planet
+	void Scene(FakeHost& h)
+	{
+		h.space = {};
+		h.space.inSpace = true;
+		h.space.combat = true;
+		h.space.where = "Orbit Jemison";
+		auto& k = h.space.contacts;
+		k.push_back(Ship(0x100, "Frontier", Side::kPlayer, 0, 0, 0, 0.8f, 0.6f));
+		k.push_back(Ship(0x200, "Mantis Vanguard", Side::kNeutral, -420, -260, 60, 0.9f, 0.7f, 0x301, "Sarah Morgan"));  // the app makes it fleet
+		k.push_back(Ship(0x201, "Starhawk", Side::kNeutral, 380, -120, -90, 0.45f, 0.0f, 0, "Jessamine Griffin"));
+		k.push_back(Ship(0x301, "Ecliptic Raider", Side::kEnemy, -300, 900, 220, 0.6f, 0.3f, 0x200, "Ecliptic Pilot"));
+		k.push_back(Ship(0x302, "Ecliptic Lancer", Side::kEnemy, 520, 1050, -160, 1.0f, 0.8f, 0x201, "Ecliptic Pilot"));
+		k.push_back(Ship(0x303, "Ecliptic Marauder", Side::kEnemy, 120, 1300, 400, 0.9f, 0.9f, 0x100, "Ecliptic Pilot"));
+		k.push_back(Ship(0x400, "Trade Authority Hauler", Side::kNeutral, -900, 300, -40, 1.0f, 1.0f));
+		Contact st = Ship(0x500, "Jemison Mercantile", Side::kNeutral, 1100, -500, 150, 1.0f, 1.0f);
+		st.kind = Kind::kStation;
+		k.push_back(st);
+		Contact cargo;
+		cargo.id = 0x600, cargo.name = "Frachtcontainer", cargo.kind = Kind::kCargo, cargo.side = Side::kNeutral;
+		cargo.x = 150, cargo.y = 420, cargo.z = -30, cargo.mass = 42.5f, cargo.value = 3150;
+		cargo.items = { { "Aldumit", 12 }, { "Medpack", 3 }, { "Ballistische Munition", 120 } };
+		k.push_back(cargo);
+		Contact planet;
+		planet.id = 0x700, planet.name = "Jemison", planet.kind = Kind::kPlanet, planet.side = Side::kNeutral;
+		planet.x = -60000, planet.y = -80000, planet.z = -20000;
+		k.push_back(planet);
+
+		h.ships.clear();
+		ShipInfo home;
+		home.id = 0x100, home.name = "Frontier", home.home = true, home.crewMax = 4;
+		ShipInfo mantis;
+		mantis.id = 0x200, mantis.name = "Mantis Vanguard", mantis.crewMax = 3, mantis.pilot = 0x10;
+		ShipInfo hawk;
+		hawk.id = 0x201, hawk.name = "Starhawk", hawk.crewMax = 2, hawk.pilot = 0;
+		ShipInfo razor;
+		razor.id = 0x202, razor.name = "Razorleaf", razor.fleet = false, razor.crewMax = 2, razor.where = "New Atlantis";
+		h.ships = { home, mantis, hawk, razor };
+
+		h.crew.clear();
+		auto add = [&](uint32_t id, const char* name, uint32_t ship, std::vector<Skill> skills, const char* where = "") {
+			CrewMember m;
+			m.id = id, m.name = name, m.ship = ship, m.skills = std::move(skills), m.where = where;
+			h.crew.push_back(m);
+		};
+		add(0x10, "Sarah Morgan", 0x200, { Sk("Piloting", 3), Sk("Leadership", 4), Sk("Shield Systems", 1) });
+		add(0x11, "Barrett", 0x100, { Sk("Starship Engineering", 2), Sk("Particle Beam Weapon Systems", 3) });
+		add(0x12, "Ballistic Weapons Specialist", 0x100, { Sk("Ballistic Weapon Systems", 3) });
+		add(0x13, "Jessamine Griffin", 0x201, { Sk("Piloting", 2), Sk("Energy Weapon Systems", 2) });
+		add(0x14, "Shield Systems Specialist", 0, { Sk("Shield Systems", 3) });
+		add(0x15, "Andromeda Kepler", 0, { Sk("Piloting", 1), Sk("Astrodynamics", 2), Sk("Botany", 3) });
+		add(0x16, "Lin", 0, { Sk("Outpost Engineering", 4), Sk("Geology", 2) }, "Outpost Ninhursag");
+	}
+
+	void Select(App& a, uint32_t id)
+	{
+		for (int i = 0; i < 20 && a.MapSelection() != id; ++i) Key(a, kRight);
+		for (int i = 0; i < 20 && a.MapSelection() != id; ++i) Key(a, kDown);
+	}
+
+	void TestCore()
+	{
+		// the settings round trip
+		Settings s;
+		s.language = 2, s.illegal = true, s.allLabels = true, s.cargo = false;
+		Settings t;
+		t.Load(s.Save());
+		CHECK(t.language == 2 && t.illegal && t.allLabels && !t.cargo && t.shieldWarn);
+
+		// skills: roles
+		bool ship = false;
+		CHECK(RoleOf("Piloting", &ship) == Role::kPilot && ship);
+		CHECK(RoleOf("Ballistic Weapon Systems") == Role::kWeapons);
+		CHECK(RoleOf("Schildsysteme") == Role::kShields);
+		CHECK(RoleOf("Aneutronic Fusion") == Role::kTech);
+		CHECK(RoleOf("Leadership", &ship) == Role::kOther && ship);
+		CHECK(RoleOf("Botany", &ship) == Role::kOther && !ship);
+
+		// the ship frame: heading 0 looks along +y
+		float x, y, z;
+		ToShipFrame(0, 100, 0, 0, 0, 0, x, y, z);
+		CHECK(std::fabs(x) < 0.01f && std::fabs(y - 100) < 0.01f && std::fabs(z) < 0.01f);
+		ToShipFrame(0, 0, 50, 0, 0, 0, x, y, z);
+		CHECK(std::fabs(z - 50) < 0.01f);
+		// turned 90 degrees (heading): what was east is now ahead or behind, never to the side
+		ToShipFrame(100, 0, 0, 0, 0, 1.5707963f, x, y, z);
+		CHECK(std::fabs(x) < 0.5f && std::fabs(std::fabs(y) - 100) < 0.5f);
+
+		// the ini
+		Config c = Config::Defaults();
+		CHECK(c.Has(Cmd::kAttack) && !c.Has(Cmd::kJump) && !c.Has(Cmd::kAssign));
+		Config::Args a;
+		a.id = 0x200, a.target = 0x301;
+		const auto lines = c.Lines(Cmd::kAttack, a);
+		CHECK(lines.size() == 1 && lines[0] == "00000200.startcombat 00000301");
+		Config p = Config::Defaults();
+		p.Parse("[general]\nversion=1\n[commands]\njump = {id}.fc_jump | cgf \"FC.Jump\" {id}\ndistance = set fc_dist to {value}\n");
+		a.value = 1500;
+		CHECK(p.Lines(Cmd::kJump, a).size() == 2);
+		CHECK(p.Lines(Cmd::kDistance, a).size() == 1 && p.Lines(Cmd::kDistance, a)[0] == "set fc_dist to 1500");
+		CHECK(c.IsStationName("Deimos Staryard Station") && !c.IsStationName("Razorleaf"));
+	}
+
+	void TestApp(int a_w, int a_h, const std::string& a_tag, bool a_all)
+	{
+		FakeHost h;
+		h.w = a_w, h.h = a_h;
+		h.dir = Utf8(g_scratch);
+		Scene(h);
+		App app(h);
+		app.Start();
+		Open(app);
+		CHECK(app.CurrentView() == App::View::kHome);
+		CHECK(h.page.find("mem:screen") != std::string::npos);
+		CHECK(h.timers["tick"] == 1000);
+		// the escorts were seen as fleet ships
+		int fleet = 0;
+		for (const auto& c : app.Space().contacts) fleet += c.side == Side::kFleet;
+		CHECK(fleet == 2);
+		Save(h, a_tag + "home");
+		if (!a_all) return;
+
+		// the map
+		Key(app, kEnter);
+		CHECK(app.CurrentView() == App::View::kRadar);
+		CHECK(app.MapSelection() == 0x100);
+		Save(h, a_tag + "map");
+
+		// a raider: the attack order for the whole fleet
+		Select(app, 0x303);
+		CHECK(app.MapSelection() == 0x303);
+		Save(h, a_tag + "map_enemy");
+		Key(app, kEnter);
+		CHECK(app.MenuOpen());
+		Save(h, a_tag + "map_attack");
+		h.console.clear();
+		Key(app, kEnter);  // whole fleet
+		CHECK(!app.MenuOpen());
+		CHECK(h.console.size() == 2);
+		CHECK(!h.console.empty() && h.console[0].find("startcombat 00000303") != std::string::npos);
+
+		// one ship
+		Key(app, kEnter);
+		Key(app, kDown);
+		h.console.clear();
+		Key(app, kEnter);
+		CHECK(h.console.size() == 1);
+
+		// a neutral hauler: safety protocols on, the orders are greyed
+		Select(app, 0x400);
+		Key(app, kEnter);
+		CHECK(app.MenuOpen());
+		h.console.clear();
+		Key(app, kEnter);
+		CHECK(h.console.empty());
+		Save(h, a_tag + "map_neutral_safe");
+		Key(app, kBack);
+
+		// cargo: its contents
+		Select(app, 0x600);
+		Save(h, a_tag + "map_cargo");
+
+		// an escort: its orders (Fleet Commander is not set up: a dialog says so)
+		Select(app, 0x201);
+		CHECK(app.MapSelection() == 0x201);
+		Key(app, kEnter);
+		Save(h, a_tag + "map_escort");
+		h.dialogTag.clear();
+		Key(app, kRight);
+		CHECK(h.dialogTag == "info");
+		CHECK(h.dialogText.find("distance") != std::string::npos);
+		Key(app, kBack);
+		CHECK(app.CurrentView() == App::View::kRadar);
+		h.ctrl = true;
+		Tick(app);
+		Save(h, a_tag + "map_names");
+		h.ctrl = false;
+
+		// options: the safety protocols off
+		Key(app, kBack);
+		CHECK(app.CurrentView() == App::View::kHome);
+		Key(app, kDown);
+		Key(app, kEnter);
+		CHECK(app.CurrentView() == App::View::kOptions);
+		Key(app, kDown);
+		Key(app, kEnter);
+		CHECK(app.CurrentSettings().illegal);
+		Save(h, a_tag + "options");
+		CHECK(h.store[kGlobal]["settings"].find("\"illegal\":true") != std::string::npos);
+		Key(app, kBack);
+		CHECK(app.CurrentView() == App::View::kHome);
+		Key(app, kUp);
+
+		// now the hauler can be attacked: a red menu
+		Key(app, kEnter);
+		Select(app, 0x400);
+		Key(app, kEnter);
+		Save(h, a_tag + "map_neutral_illegal");
+		h.console.clear();
+		Key(app, kEnter);
+		CHECK(h.console.size() == 2);
+		Key(app, kBack);
+
+		// the fleet
+		Key(app, kRight);
+		Key(app, kEnter);
+		CHECK(app.CurrentView() == App::View::kFleet);
+		Save(h, a_tag + "fleet");
+		Key(app, kDown);
+		Key(app, kEnter);
+		Save(h, a_tag + "fleet_orders");
+		Key(app, kDown);
+		Key(app, kDown);
+		Key(app, kDown);
+		h.dialogTag.clear();
+		Key(app, kEnter);  // GRV jump: not set up
+		CHECK(h.dialogTag == "info");
+		Key(app, kBack);
+		Key(app, kBack);
+
+		// the crew board
+		Key(app, kRight);
+		Key(app, kEnter);
+		CHECK(app.CurrentView() == App::View::kBoard);
+		Save(h, a_tag + "board");
+		Key(app, kEnter);  // the first free crew member
+		CHECK(app.MenuOpen());
+		Save(h, a_tag + "board_menu");
+		for (int i = 0; i < 10; ++i) Key(app, kDown);
+		// to "Skills": the second last line
+		Key(app, kBack);
+		Key(app, kEnter);
+		Key(app, kUp);
+		Key(app, kUp);
+		Key(app, kEnter);
+		Save(h, a_tag + "board_skills");
+		Key(app, kBack);
+		Key(app, kRight);
+		Key(app, kRight);
+		Key(app, kRight);
+		Save(h, a_tag + "board_ships");
+		Key(app, kEnter);  // Starhawk: "pilot missing"
+		Save(h, a_tag + "board_pilot");
+		Key(app, kBack);
+		Key(app, kBack);
+
+		// planet side: the map tile is greyed and closed
+		h.space.inSpace = false;
+		h.space.contacts.clear();
+		h.space.where = "Jemison";
+		h.space.combat = false;
+		Tick(app);
+		Key(app, kLeft);
+		Key(app, kLeft);
+		Key(app, kEnter);
+		CHECK(app.CurrentView() == App::View::kHome);
+		Save(h, a_tag + "home_planet");
+
+		// English
+		h.german = false;
+		app.OnEvent({ kLanguage, "", 0, 0, "" });
+		Save(h, a_tag + "home_planet_en");
+	}
+
+	// with Fleet Commander's lines in the ini: the GRV jump asks first, then runs
+	void TestConfigured()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "configured";
+		std::filesystem::create_directories(dir);
+		WriteFile(dir / kIniName, "[general]\nversion=1\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\n");
+		h.dir = Utf8(dir);
+		Scene(h);
+		App app(h);
+		app.Start();
+		Open(app);
+		Key(app, kEnter);
+		Select(app, 0x200);
+		Key(app, kEnter);  // the fields
+		Key(app, kRight);  // 750 -> 1000 m
+		CHECK(!h.console.empty() && h.console.back() == "00000200.fcdistance 1000");
+		Key(app, kDown);
+		Key(app, kDown);
+		Key(app, kDown);
+		Key(app, kEnter);
+		CHECK(h.dialogTag == "jump");
+		h.console.clear();
+		Dialog(app, "jump", 0);
+		CHECK(h.console.size() == 1 && h.console[0] == "00000200.fcjump");
+		// the distance is kept for the character
+		CHECK(h.store[kCharacter]["fleet"].find("1000") != std::string::npos);
+	}
+
+	void TestNoCharacter()
+	{
+		FakeHost h;
+		h.character = false;
+		h.dir = Utf8(g_scratch);
+		App app(h);
+		app.Start();
+		Open(app);
+		CHECK(app.CurrentView() == App::View::kNoCharacter);
+		Save(h, "nochar");
+	}
+}
+
+int main(int argc, char** argv)
+{
+	g_scratch = argc > 1 ? argv[1] : "scratch";
+	std::filesystem::create_directories(g_scratch);
+	if (argc > 2) SetFontSearch({ argv[2] });
+	TestCore();
+	TestApp(636, 566, "", true);
+	TestApp(1332, 990, "1332_", true);
+	TestApp(756, 1240, "756_", false);
+	TestConfigured();
+	TestNoCharacter();
+	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
+	return g_failed ? 1 : 0;
+}

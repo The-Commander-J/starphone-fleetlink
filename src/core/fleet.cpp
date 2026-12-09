@@ -1,0 +1,274 @@
+#include "core/fleet.h"
+
+#include "core/util.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+namespace Fleet
+{
+	float Contact::Distance() const { return std::sqrt(x * x + y * y + z * z); }
+
+	void ToShipFrame(float dx, float dy, float dz, float p, float r, float h, float& a_x, float& a_y, float& a_z)
+	{
+		// the game's angles as on every reference (as in Skyrim and Fallout 4): heading clockwise from north (+y),
+		// pitch positive = nose down, roll about the forward axis. To be checked in the game (Fleet Link logs both).
+		const float sh = std::sin(h), ch = std::cos(h), sp = std::sin(p), cp = std::cos(p), sr = std::sin(r), cr = std::cos(r);
+		const float f[3] = { sh * cp, ch * cp, -sp };
+		const float r0[3] = { ch, -sh, 0 };
+		const float u0[3] = { r0[1] * f[2] - r0[2] * f[1], r0[2] * f[0] - r0[0] * f[2], r0[0] * f[1] - r0[1] * f[0] };
+		float       rt[3], up[3];
+		for (int i = 0; i < 3; ++i) {
+			rt[i] = r0[i] * cr + u0[i] * sr;
+			up[i] = u0[i] * cr - r0[i] * sr;
+		}
+		a_x = dx * rt[0] + dy * rt[1] + dz * rt[2];
+		a_y = dx * f[0] + dy * f[1] + dz * f[2];
+		a_z = dx * up[0] + dy * up[1] + dz * up[2];
+	}
+
+	Role RoleOf(const std::string& a_skill, bool* a_ship)
+	{
+		const std::string s = Lower(a_skill);
+		auto              has = [&](const char* w) { return s.find(w) != std::string::npos; };
+		Role              role = Role::kOther;
+		bool              ship = true;
+		if (has("pilot") || has("steuer")) role = Role::kPilot;
+		else if (has("weapon system") || has("waffensystem") || has("waffen-system")) role = Role::kWeapons;
+		else if (has("shield system") || has("schildsystem") || has("schild-system")) role = Role::kShields;
+		else if (has("starship engineering") || has("raumschiff-ing") || has("raumschiffing") || has("aneutronic") || has("aneutronisch") ||
+				 has("astrodynamic") || has("astrodynamik") || has("payload") || has("nutzlast"))
+			role = Role::kTech;
+		else ship = has("leadership") || has("führung");  // more crew stations
+		if (a_ship) *a_ship = ship;
+		return role;
+	}
+
+	bool CrewMember::CanPilot() const
+	{
+		return std::any_of(skills.begin(), skills.end(), [](const Skill& s) { return s.role == Role::kPilot && s.rank > 0; });
+	}
+
+	Role CrewMember::MainRole() const
+	{
+		// the first ship role by rank; piloting counts first so pilots stand at the top of every list
+		int  best = 0;
+		Role role = Role::kOther;
+		for (const auto& s : skills) {
+			if (s.role == Role::kOther) continue;
+			const int score = s.rank * 10 + (s.role == Role::kPilot ? 5 : 0);
+			if (score > best) best = score, role = s.role;
+		}
+		return role;
+	}
+
+	std::string Settings::Save() const
+	{
+		nlohmann::json j;
+		j["language"] = language;
+		j["illegal"] = illegal;
+		j["allLabels"] = allLabels;
+		j["cargo"] = cargo;
+		j["shieldWarn"] = shieldWarn;
+		return j.dump();
+	}
+
+	void Settings::Load(const std::string& a_text)
+	{
+		const auto j = nlohmann::json::parse(a_text, nullptr, false);
+		if (!j.is_object()) return;
+		auto get = [&](const char* k, auto& v) {
+			if (j.contains(k)) {
+				try {
+					v = j[k].get<std::remove_reference_t<decltype(v)>>();
+				} catch (...) {
+				}
+			}
+		};
+		get("language", language);
+		get("illegal", illegal);
+		get("allLabels", allLabels);
+		get("cargo", cargo);
+		get("shieldWarn", shieldWarn);
+		language = std::clamp(language, 0, 2);
+	}
+
+	std::string Hex8(uint32_t a_id)
+	{
+		char buf[16];
+		std::snprintf(buf, sizeof(buf), "%08X", a_id);
+		return buf;
+	}
+
+	uint32_t ParseHex(const std::string& a_text)
+	{
+		const std::string t = Trim(a_text);
+		if (t.empty()) return 0;
+		char*               end = nullptr;
+		const unsigned long v = std::strtoul(t.c_str(), &end, 16);
+		return end && *end == '\0' ? uint32_t(v) : 0;
+	}
+
+	const char* CmdKey(Cmd a_cmd)
+	{
+		switch (a_cmd) {
+		case Cmd::kAttack: return "attack";
+		case Cmd::kJump: return "jump";
+		case Cmd::kDistance: return "distance";
+		case Cmd::kDirective: return "directive";
+		case Cmd::kAssign: return "assign";
+		case Cmd::kUnassign: return "unassign";
+		case Cmd::kPilot: return "pilot";
+		case Cmd::kFire: return "fire";
+		case Cmd::kInventory: return "inventory";
+		default: return "";
+		}
+	}
+
+	Config Config::Defaults()
+	{
+		Config c;
+		c.Parse(DefaultText());
+		return c;
+	}
+
+	std::string Config::DefaultText()
+	{
+		return "; StarPhone Fleet Link\n"
+			   ";\n"
+			   "; [commands]: Konsolenzeilen (wie in Squad Link). Leer = der Befehl ist noch nicht eingerichtet; die App sagt das dann.\n"
+			   ";   Console lines (as in Squad Link). Empty = not set up yet; the app says so.\n"
+			   ";\n"
+			   ";   {id}     = Schiff bzw. Crewmitglied (Referenz-ID) / the ship or crew member (reference id)\n"
+			   ";   {target} = das angegriffene Ziel / the contact to attack\n"
+			   ";   {ship}   = das Schiff, auf das ein Crewmitglied kommt / the ship a crew member goes to\n"
+			   ";   {value}  = Distanz in Metern bzw. Direktive (0 Sprung bei Schildausfall, 1 Sprung bei Huellenbruch, 2 kein Rueckzug)\n"
+			   ";              distance in metres or directive (0 jump at shields down, 1 jump at hull breach, 2 no retreat)\n"
+			   ";   Mehrere Zeilen mit \" | \" trennen. {quest:EditorID} = Form-ID einer Quest, {global:EditorID} = Wert einer\n"
+			   ";   globalen Variable. \" || \" trennt Alternativen: die erste, deren Quests es gibt, gilt.\n"
+			   ";\n"
+			   ";   Die Funktionen von Fleet Commander (korodic) werden eingetragen, sobald ihre Namen bekannt sind.\n"
+			   ";   The functions of Fleet Commander (korodic) go here once their names are known.\n"
+			   "\n"
+			   "[general]\n"
+			   "version = 1\n"
+			   "\n"
+			   "[status]\n"
+			   "; Wert (Actor Value) der Schilde eines Schiffs / the ship's shield value\n"
+			   "shield_av = ShipSystemShieldsHealth\n"
+			   "; Namen, an denen die Karte Stationen erkennt (mit ; getrennt) / words in the names of stations\n"
+			   "stations = Station; Starstation; Starport; Staryard; Satellite; The Eye; The Key\n"
+			   "\n"
+			   "[commands]\n"
+			   "; Angriff: das Schiff {id} greift {target} an (das Spiel: StartCombat) / attack\n"
+			   "attack = {id}.startcombat {target}\n"
+			   "inventory = {id}.openactorcontainer 1\n"
+			   "; Fleet Commander:\n"
+			   "jump =\n"
+			   "distance =\n"
+			   "directive =\n"
+			   "assign =\n"
+			   "unassign =\n"
+			   "pilot =\n"
+			   "fire =\n";
+	}
+
+	void Config::Parse(const std::string& a_text)
+	{
+		std::string section;
+		for (auto line : Split(ToUtf8(a_text), '\n')) {
+			line = Trim(line);
+			if (line.empty() || line[0] == ';' || line[0] == '#') continue;
+			if (line.front() == '[' && line.back() == ']') {
+				section = Lower(Trim(line.substr(1, line.size() - 2)));
+				continue;
+			}
+			const auto eq = line.find('=');
+			if (eq == std::string::npos) continue;
+			const std::string key = Lower(Trim(line.substr(0, eq))), value = Trim(line.substr(eq + 1));
+			if (section == "general" && key == "version") version = std::atoi(value.c_str());
+			else if (section == "status" && key == "shield_av") shieldAv = value;
+			else if (section == "status" && key == "stations") {
+				stationWords.clear();
+				for (const auto& n : Split(value, ';'))
+					if (!Trim(n).empty()) stationWords.push_back(Trim(n));
+			} else if (section == "commands") commands[key] = value;
+		}
+	}
+
+	bool Config::IsStationName(const std::string& a_name) const
+	{
+		const std::string n = Lower(a_name);
+		for (const auto& w : stationWords)
+			if (!w.empty() && n.find(Lower(w)) != std::string::npos) return true;
+		return false;
+	}
+
+	namespace
+	{
+		void ReplaceAll(std::string& a_text, const std::string& a_what, const std::string& a_with)
+		{
+			for (std::size_t p = 0; (p = a_text.find(a_what, p)) != std::string::npos; p += a_with.size()) a_text.replace(p, a_what.size(), a_with);
+		}
+	}
+
+	bool Config::Has(Cmd a_cmd) const
+	{
+		const auto it = commands.find(CmdKey(a_cmd));
+		return it != commands.end() && !Trim(it->second).empty();
+	}
+
+	std::vector<std::string> Config::Lines(Cmd a_cmd, const Args& a) const
+	{
+		std::vector<std::string> out;
+		const auto               it = commands.find(CmdKey(a_cmd));
+		if (it == commands.end() || Trim(it->second).empty()) return out;
+		std::string all = it->second;
+		ReplaceAll(all, "{id}", Hex8(a.id));
+		ReplaceAll(all, "{target}", Hex8(a.target));
+		ReplaceAll(all, "{ship}", Hex8(a.ship));
+		ReplaceAll(all, "{value}", std::to_string(a.value));
+		for (std::size_t s = 0; s <= all.size();) {
+			std::size_t e = all.find(" | ", s);
+			if (e == std::string::npos) e = all.size();
+			const std::string l = Trim(all.substr(s, e - s));
+			if (!l.empty()) out.push_back(l);
+			s = e + 3;
+		}
+		return out;
+	}
+
+	std::string Config::Resolve(const std::string& a_line, const std::function<bool(const std::string&, uint32_t&)>& a_lookup,
+		const std::function<bool(const std::string&, float&)>& a_global)
+	{
+		for (std::size_t s = 0; s <= a_line.size();) {
+			std::size_t e = a_line.find(" || ", s);
+			if (e == std::string::npos) e = a_line.size();
+			std::string alt = Trim(a_line.substr(s, e - s));
+			s = e + 4;
+			bool ok = !alt.empty();
+			for (std::size_t p; ok && (p = alt.find("{quest:")) != std::string::npos;) {
+				const std::size_t q = alt.find('}', p);
+				uint32_t          id = 0;
+				if (q == std::string::npos || !a_lookup(alt.substr(p + 7, q - p - 7), id) || !id) ok = false;
+				else alt.replace(p, q - p + 1, Hex8(id));
+			}
+			for (std::size_t p; ok && (p = alt.find("{global:")) != std::string::npos;) {
+				const std::size_t q = alt.find('}', p);
+				float             v = 0;
+				if (q == std::string::npos || !a_global || !a_global(alt.substr(p + 8, q - p - 8), v)) ok = false;
+				else {
+					char buf[32];
+					std::snprintf(buf, sizeof(buf), "%g", double(v));
+					alt.replace(p, q - p + 1, buf);
+				}
+			}
+			if (ok) return alt;
+		}
+		return {};
+	}
+}

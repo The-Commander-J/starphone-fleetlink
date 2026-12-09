@@ -1,0 +1,218 @@
+// The Fleet Link app: a start page with three tiles (tactical map, fleet, crew board) and the options. It talks to
+// the phone and the game only through Host, so the tests can drive it without the game.
+//
+// Threads: every App function runs under the caller's lock (the plugin holds one mutex for events). Pictures are
+// drawn on the worker (Host::Post); the newest picture wins.
+#pragma once
+
+#include "core/draw.h"
+#include "core/fleet.h"
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace Fleet
+{
+	inline constexpr const char* kAppId = "commanderj.fleetlink";
+	inline constexpr const char* kVersion = "0.1.0";
+	inline constexpr const char* kIniName = "StarPhoneFleetLink.ini";
+
+	// the phone's event numbers and keys (StarPhoneAPI.h); the phone passes only these six keys to an app
+	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKeyEvent = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9, kFetch = 10 };
+	enum KeyCode { kUp = 1, kDown = 2, kLeft = 3, kRight = 4, kEnter = 5, kBack = 6 };
+	enum Scope { kGlobal = 0, kCharacter = 1 };
+
+	struct Event
+	{
+		int         type = 0;
+		std::string target;
+		int         key = 0;
+		int         value = 0;
+		std::string text;
+	};
+
+	using Job = std::function<std::function<void()>()>;
+
+	class Host
+	{
+	public:
+		virtual ~Host() = default;
+		virtual void SetPage(const std::string& a_json) = 0;
+		virtual void SetImage(const std::string& a_name, const Image* a_image) = 0;  // any thread
+		virtual bool StoreGet(int a_scope, const std::string& a_key, std::string& a_value) = 0;
+		virtual bool StoreSet(int a_scope, const std::string& a_key, const std::string* a_value) = 0;  // nullptr removes
+		// the game now: what is around the player's ship. false: no player (main menu)
+		virtual bool Space(const Config& a_config, bool a_cargo, SpaceView& a_out) = 0;
+		// the player's ships (the home ship first) and their crew, assigned or not
+		virtual void Ships(std::vector<ShipInfo>& a_ships, std::vector<CrewMember>& a_crew) = 0;
+		// a held Ctrl on the PC (the phone passes only its six keys): every name on the map while it is held
+		virtual bool CtrlHeld() { return false; }
+		virtual void Console(const std::string& a_line) = 0;
+		virtual bool FormId(const std::string& a_editorId, uint32_t& a_id) = 0;
+		virtual bool GlobalValue(const std::string&, float&) { return false; }
+		virtual void SetTimer(const std::string& a_tag, uint32_t a_ms, bool a_repeat) = 0;  // 0 ms stops it
+		virtual void Dialog(const std::string& a_tag, const std::string& a_title, const std::string& a_text, const std::string& a_button0,
+			const std::string& a_button1) = 0;
+		virtual void        Sound(const std::string& a_name) = 0;
+		virtual bool        PreferGerman() = 0;
+		virtual void        Post(Job a_job) = 0;
+		virtual void        Log(const std::string& a_text) = 0;
+		virtual void        CanvasSize(int& a_w, int& a_h) = 0;
+		virtual std::string DataDir() = 0;  // UTF-8: the folder with StarPhoneFleetLink.ini (Data\SFSE\Plugins)
+	};
+
+	class App
+	{
+	public:
+		explicit App(Host& a_host);
+
+		void Start();  // after registering: settings, the ini
+
+		// a phone event; the return value is the answer for a key (1 = used)
+		int OnEvent(const Event& a_event);
+
+		// the game began loading a save
+		void OnGameLoad();
+
+		enum class View { kHome, kRadar, kFleet, kBoard, kOptions, kNoCharacter };
+		View                           CurrentView() const { return m_view; }
+		const SpaceView&               Space() const { return m_space; }
+		const std::vector<ShipInfo>&   Ships() const { return m_ships; }
+		const std::vector<CrewMember>& Crew() const { return m_crew; }
+		const Settings&                CurrentSettings() const { return m_settings; }
+		const Config&                  CurrentConfig() const { return m_config; }
+		uint32_t                       MapSelection() const { return m_mapSel; }
+		bool                           MenuOpen() const { return m_menu.open; }
+		int                            SelectedTile() const { return m_tile; }
+
+	private:
+		bool        German() const;
+		std::string T(const char* a_de, const char* a_en) const { return German() ? a_de : a_en; }
+
+		void LoadConfig();
+		bool LoadCharacter();  // false: no character
+		void SaveCharacter();
+		void Refresh(bool a_ships);  // the map (and the ships and crew) from the game
+		void SaveSettings();
+
+		// ---- the map ----
+		std::vector<const Contact*> Cycle(bool a_fleet) const;  // up/down: the fleet; left/right: everything else
+		const Contact*              Find(uint32_t a_id) const;
+		const ShipInfo*             Ship(uint32_t a_id) const;
+		bool                        Attackable(const Contact& a_c) const;  // hostile, or neutral with the protocols off
+		bool                        Illegal(const Contact& a_c) const;
+		std::vector<const Contact*> Escorts() const;  // fleet ships in space
+		int                         RadarKey(int a_key);
+		int                         FieldKey(int a_key);
+
+		// a ship's settings that only Fleet Commander knows: remembered here (per character) after a command
+		int       DistanceOf(uint32_t a_ship) const;  // metres
+		Directive DirectiveOf(uint32_t a_ship) const;
+
+		// ---- menus ----
+		enum class Act { kNone, kAttackAll, kAttack, kAssign, kUnassign, kPilot, kSkills, kFire, kInventory, kJump };
+		struct MenuItem
+		{
+			Button   button;
+			Act      act = Act::kNone;
+			uint32_t id = 0, other = 0;  // who, and the target or ship
+		};
+		struct OpenMenu
+		{
+			bool                  open = false;
+			std::string           title, note;
+			bool                  red = false;
+			std::vector<MenuItem> items;
+			int                   sel = 0;
+		};
+		int  MenuKey(int a_key);
+		void RunAct(const MenuItem& a_item);
+		Menu MenuScene() const;
+
+		// ---- the fleet and the board ----
+		std::vector<const ShipInfo*> FleetShips() const;  // home ship first, then the fleet, then the others
+		int                          FleetKey(int a_key);
+		std::vector<Field>           ShipFields(const ShipInfo& a_ship) const;
+		int                          ShipFieldKey(const ShipInfo& a_ship, int a_key);
+
+		struct BoardCard
+		{
+			enum Kind { kCrew, kNeedPilot, kAdd, kFull } kind = kCrew;
+			uint32_t id = 0;  // crew member
+		};
+		struct BoardColumn
+		{
+			uint32_t               ship = 0;  // 0: the crew column (crew without a ship)
+			std::vector<BoardCard> cards;     // in the drawn order
+		};
+		std::vector<BoardColumn> BoardColumns() const;
+		int                      BoardKey(int a_key);
+		void                     OpenCardMenu(const BoardColumn& a_col, const BoardCard& a_card);
+		const CrewMember*        Member(uint32_t a_id) const;
+		std::string              RoleName(Role a_role, bool a_short = false) const;
+		std::string              SkillLine(const CrewMember& a_m, bool a_pilot = false) const;
+
+		int OptionsKey(int a_key);
+		int HomeKey(int a_key);
+
+		// ---- commands ----
+		bool        Run(Cmd a_cmd, const Config::Args& a_args);  // false: not set up / not possible (a dialog is shown)
+		void        NotSetUp(Cmd a_cmd);
+		bool        RunLines(const std::vector<std::string>& a_lines);
+		std::string DirectiveName(Directive a_d) const;
+		Rgb         DirectiveColor(Directive a_d) const;
+
+		void Show();
+		void Redraw();
+		void DrawHome(std::function<Image()>& a_draw, int a_w, int a_h);
+		void DrawMap(std::function<Image()>& a_draw, int a_w, int a_h);
+		void DrawShips(std::function<Image()>& a_draw, int a_w, int a_h);
+		void DrawCrew(std::function<Image()>& a_draw, int a_w, int a_h);
+		void DrawSettings(std::function<Image()>& a_draw, int a_w, int a_h);
+
+		Host&    m_host;
+		Settings m_settings;
+		Config   m_config;
+		View     m_view = View::kHome;
+		bool     m_shown = false, m_optionsFromPhone = false;
+		int      m_ticks = 0, m_anim = 0;
+
+		// per character
+		bool                     m_charLoaded = false;
+		std::map<uint32_t, int>  m_distance;   // ship -> metres (set through Fleet Link)
+		std::map<uint32_t, int>  m_directive;  // ship -> Directive
+
+		SpaceView               m_space;
+		std::vector<ShipInfo>   m_ships;
+		std::vector<CrewMember> m_crew;
+
+		// the start page
+		int  m_tile = 0;
+		bool m_optionsSel = false;
+		// the map
+		uint32_t m_mapSel = 0;
+		int      m_field = -1;  // the focused field of the selected escort (-1: the map)
+		// the fleet
+		int m_fleetSel = 0, m_fleetField = -1;
+		// the board
+		int m_col = 0, m_card = 0, m_first = 0;
+		bool m_skills = false;
+		uint32_t m_skillsId = 0;
+		// options
+		int m_optSel = 0;
+
+		OpenMenu m_menu;
+		uint32_t m_pending = 0;  // the crew member a dialog asks about
+
+		// drawing: the newest scene waits for the worker
+		std::mutex             m_drawLock;
+		std::function<Image()> m_nextDraw;
+		bool                   m_drawQueued = false;
+		bool                   m_pageSet = false;
+	};
+}

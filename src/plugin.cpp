@@ -1,0 +1,683 @@
+// StarPhone Fleet Link: the SFSE plugin. Gets the StarPhone Pro Max API (include/StarPhoneAPI.h), registers the app and
+// connects the phone and the game to the Fleet Link core (src/core/app.h).
+//
+// The game side (first build, to be checked in the game; the log says what was found):
+//   - the tactical map: the references in the cell of the player's ship. Actors there are ships (in Starfield ships are
+//     actors); a name from [status] stations makes one a station; containers are cargo. Positions are turned into
+//     the frame of the player's ship. Hull = the health value, shield = [status] shield_av (both as a share of the
+//     maximum). A ship's target is its AI process target.
+//   - hostility: a ship whose target is the player's ship or an escort (kept while it is around).
+//   - the fleet: ships flown by hired crew or a teammate (escorts), the home ship, and ships whose crew list (extra
+//     data 0xE2, as in Squad Link) holds hired crew.
+//   - crew: actors in CurrentCrewFaction; their skills are their perks with ranks.
+// Commands are console lines (from StarPhoneFleetLink.ini), run through Debug.ExecuteConsole as in Squad Link.
+//
+// Threads: the phone calls OnEvent on the game thread. Pictures are drawn on one worker thread; the app itself only
+// runs under g_lock.
+
+#include "RE/Starfield.h"
+#include "SFSE/SFSE.h"
+
+#include "StarPhoneAPI.h"
+#include "core/app.h"
+#include "core/util.h"
+#include "win/lang.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <filesystem>
+#include <map>
+#include <mutex>
+#include <set>
+#include <string_view>
+#include <thread>
+
+namespace
+{
+	constexpr const char* kPhoneIni = "Data\\SFSE\\Plugins\\PhoneTest.ini";
+	constexpr const char* kDataDir = "Data\\SFSE\\Plugins";
+
+	// Debug.ExecuteConsole (native, as StarPhone Pro Max calls it: src/stats.cpp kExecuteConsole)
+	constexpr REL::ID kExecuteConsole{ 117306 };
+
+	const StarPhoneAPI* g_api = nullptr;
+	int32_t             g_app = -1;
+	std::mutex          g_lock;  // the app's state
+
+	bool Has(std::size_t a_offset) { return g_api && g_api->size >= a_offset + sizeof(void*); }
+#define HAS(fn) Has(offsetof(StarPhoneAPI, fn))
+
+	void RunConsole(const std::string& a_line)
+	{
+		REX::INFO("console: {}", a_line);
+		RE::BSFixedString text{ a_line.c_str() };
+		using fn_t = void (*)(void*, std::uint32_t, void*, const RE::BSFixedString*);
+		reinterpret_cast<fn_t>(kExecuteConsole.address())(nullptr, 0, nullptr, &text);
+	}
+
+	// ---- helpers ----
+
+	std::string RefName(RE::TESObjectREFR* a_ref)
+	{
+		const char* n = a_ref ? a_ref->GetDisplayFullName() : nullptr;
+		return n ? n : "";
+	}
+
+	std::string FormName(RE::TESForm* a_form)
+	{
+		if (!a_form) return "";
+		auto*       full = starfield_cast<RE::TESFullName*>(a_form);
+		const char* n = full ? full->GetFullName() : nullptr;
+		return n ? n : "";
+	}
+
+	std::string LocationName(RE::TESObjectREFR* a_ref)
+	{
+		RE::BGSLocation* loc = a_ref->GetCurrentLocation();
+		if (!loc) loc = a_ref->GetEditorLocation();
+		const char* n = loc ? loc->GetFullName() : nullptr;
+		return n ? n : "";
+	}
+
+	RE::Actor* AsActor(RE::TESObjectREFR* a_ref) { return a_ref && a_ref->IsActor() ? static_cast<RE::Actor*>(a_ref) : nullptr; }
+
+	// a value as a share of its maximum (-1: unknown)
+	float Share(RE::Actor* a_actor, RE::ActorValueInfo* a_info)
+	{
+		if (!a_actor || !a_info) return -1;
+		const float cur = a_actor->GetActorValue(*a_info), max = a_actor->GetPermanentActorValue(*a_info);
+		return max > 0 ? std::clamp(cur / max, 0.0f, 1.0f) : -1;
+	}
+
+	RE::ActorValueInfo* ValueInfo(const std::string& a_editorId)
+	{
+		static std::map<std::string, RE::ActorValueInfo*> cache;
+		const auto                                        it = cache.find(a_editorId);
+		if (it != cache.end()) return it->second;
+		auto* info = a_editorId.empty() ? nullptr : RE::TESForm::LookupByEditorID<RE::ActorValueInfo>(a_editorId.c_str());
+		REX::INFO("actor value '{}': {}", a_editorId, info ? "found" : "not found");
+		cache[a_editorId] = info;
+		return info;
+	}
+
+	RE::TESFaction* CrewFaction()
+	{
+		// CurrentCrewFaction (Starfield.esm 00014312, as The Gang's All Here checks hired crew)
+		static RE::TESFaction* f = nullptr;
+		static bool            tried = false;
+		if (!tried) {
+			tried = true;
+			f = RE::TESForm::LookupByID<RE::TESFaction>(0x00014312);
+			if (!f) f = RE::TESForm::LookupByEditorID<RE::TESFaction>("CurrentCrewFaction");
+			REX::INFO("crew faction: {}", f ? "found" : "not found");
+		}
+		return f;
+	}
+
+	bool IsCrew(RE::Actor* a_actor)
+	{
+		if (!a_actor) return false;
+		if (a_actor->boolBits.all(RE::Actor::BOOL_BITS::kPlayerTeammate)) return true;
+		auto* f = CrewFaction();
+		return f && a_actor->IsInFaction(f);
+	}
+
+	// ---- crew lists on references (as in Squad Link / StarPhone Pro Max: extra data 0xE2) ----
+	constexpr REL::ID kFindExtra{ 37878 };
+	constexpr REL::ID kLookupHandle{ 35638 };
+	constexpr REL::ID kReleaseRef{ 38742 };
+	constexpr REL::ID kAllForms{ 883341 };
+
+	const void* CrewExtra(const RE::TESForm* a_ref)
+	{
+		void* list = *reinterpret_cast<void* const*>(reinterpret_cast<const std::uint8_t*>(a_ref) + 0xC8);
+		if (!list) return nullptr;
+		using fn_t = void* (*)(void*, std::uint8_t);
+		return reinterpret_cast<fn_t>(kFindExtra.address())(list, 0xE2);
+	}
+
+	std::vector<std::uint32_t> CrewHandles(const RE::TESForm* a_ref)
+	{
+		std::vector<std::uint32_t> out;
+		const auto*                extra = static_cast<const std::uint8_t*>(CrewExtra(a_ref));
+		if (!extra) return out;
+		const auto  n = *reinterpret_cast<const std::uint32_t*>(extra + 0x18);
+		const auto* h = *reinterpret_cast<const std::uint32_t* const*>(extra + 0x20);
+		for (std::uint32_t i = 0; h && i < n && i < 256; ++i) out.push_back(h[i]);
+		return out;
+	}
+
+	std::uint32_t HandleToId(std::uint32_t a_handle)
+	{
+		void* ref = nullptr;
+		using fn_t = void** (*)(void**, const std::uint32_t*);
+		reinterpret_cast<fn_t>(kLookupHandle.address())(&ref, &a_handle);
+		if (!ref) return 0;
+		const std::uint32_t id = static_cast<RE::TESForm*>(ref)->GetFormID();
+		using rel_t = void (*)(void*);
+		reinterpret_cast<rel_t>(kReleaseRef.address())(ref);
+		return id;
+	}
+
+	// ---- the state between reads (cleared when a save loads) ----
+	std::uint32_t                          g_home = 0;     // the player's home ship (the last one they were in)
+	std::map<std::uint32_t, std::string>   g_escorts;      // ships seen flying with the player (id -> name)
+	std::set<std::uint32_t>                g_hostile;      // ships seen attacking the player or an escort
+	std::vector<std::uint32_t>             g_actorIds;     // every actor reference (from one pass over all forms)
+	std::vector<std::uint32_t>             g_crewRefs;     // references with a crew list (ships, outposts)
+	std::chrono::steady_clock::time_point  g_scanned{};
+
+	void ResetGame()
+	{
+		g_home = 0;
+		g_escorts.clear();
+		g_hostile.clear();
+		g_actorIds.clear();
+		g_crewRefs.clear();
+	}
+
+	// ---- the tactical map ----
+
+	bool GameSpace(const Fleet::Config& a_config, bool a_cargo, Fleet::SpaceView& a_out)
+	{
+		a_out = {};
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->parentCell) return false;
+		a_out.where = LocationName(player);
+		a_out.combat = player->IsInCombat();
+		RE::TESObjectREFR* ship = player->GetSpaceship();
+		if (!ship || !ship->parentCell) return true;
+		g_home = ship->GetFormID();
+		if (ship->IsSpaceshipLanded()) return true;
+		a_out.inSpace = true;
+		a_out.where = LocationName(ship);
+		RE::Actor* shipActor = AsActor(ship);
+		if (shipActor && shipActor->IsInCombat()) a_out.combat = true;
+
+		auto*      avs = RE::ActorValue::GetSingleton();
+		auto*      health = avs ? avs->health : nullptr;
+		auto*      shield = ValueInfo(a_config.shieldAv);
+		const auto origin = ship->GetPosition();
+		const auto angle = ship->GetAngle();
+		static std::set<std::uint32_t> loggedTypes;
+
+		ship->parentCell->ForEachReference([&](const RE::NiPointer<RE::TESObjectREFR>& a_ptr) {
+			RE::TESObjectREFR* r = a_ptr.get();
+			if (!r || r->IsDeleted() || r->IsDisabled()) return RE::BSContainer::ForEachResult::kContinue;
+			const auto  p = r->GetPosition();
+			const float dx = p.x - origin.x, dy = p.y - origin.y, dz = p.z - origin.z;
+			const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+			if (r != ship && dist > 30000.0f) return RE::BSContainer::ForEachResult::kContinue;  // beyond any map range
+			Fleet::Contact c;
+			c.id = r->GetFormID();
+			c.name = RefName(r);
+			Fleet::ToShipFrame(dx, dy, dz, angle.x, angle.y, angle.z, c.x, c.y, c.z);
+			if (RE::Actor* a = AsActor(r)) {
+				if (a->IsDead()) return RE::BSContainer::ForEachResult::kContinue;  // wrecks
+				c.kind = a_config.IsStationName(c.name) ? Fleet::Kind::kStation : Fleet::Kind::kShip;
+				c.hull = Share(a, health);
+				c.shield = Share(a, shield);
+				c.combat = a->IsInCombat();
+				if (a->currentProcess)
+					if (const auto t = a->currentProcess->target.get()) c.target = t->GetFormID();
+				RE::Actor* pilot = r == ship ? nullptr : r->GetSpaceshipPilot();
+				c.hasPilot = pilot != nullptr;
+				if (pilot) c.pilot = RefName(pilot);
+				if (r == ship) c.side = Fleet::Side::kPlayer, c.x = c.y = c.z = 0;
+				else if (IsCrew(pilot)) {
+					c.side = Fleet::Side::kFleet;
+					g_escorts[c.id] = c.name;
+				} else c.side = Fleet::Side::kNeutral;
+			} else {
+				const auto* base = r->GetBaseObject().get();
+				const auto  type = base ? base->GetFormType() : RE::FormType::kNONE;
+				if (type != RE::FormType::kCONT) {
+					// for the log: what else lies around in space (planets, debris, ...)
+					if (loggedTypes.insert(std::uint32_t(type)).second && loggedTypes.size() < 40)
+						REX::INFO("map: reference {:08X} '{}' base {:08X} type {:02X} at {:.0f} m not shown", c.id, c.name,
+							base ? base->GetFormID() : 0, std::uint32_t(type), dist);
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				if (c.name.empty()) c.name = FormName(const_cast<RE::TESBoundObject*>(base));
+				c.kind = Fleet::Kind::kCargo;
+				c.side = Fleet::Side::kNeutral;
+				if (a_cargo) {
+					float mass = 0;
+					int   value = 0;
+					r->ForEachInventoryItem([&](const RE::BGSInventoryItem& it) {
+						int n = 0;
+						for (const auto& st : it.stacks) n += int(st.count);
+						Fleet::Item item;
+						item.name = FormName(it.object);
+						item.count = std::max(1, n);
+						if (auto* w = starfield_cast<RE::TESWeightForm*>(static_cast<RE::TESForm*>(it.object))) mass += w->weight * float(item.count);
+						if (auto* v = starfield_cast<RE::TESValueForm*>(static_cast<RE::TESForm*>(it.object))) value += v->value * item.count;
+						if (!item.name.empty()) c.items.push_back(item);
+						return RE::BSContainer::ForEachResult::kContinue;
+					});
+					c.mass = mass;
+					c.value = value;
+				}
+			}
+			a_out.contacts.push_back(std::move(c));
+			return RE::BSContainer::ForEachResult::kContinue;
+		});
+
+		// hostile: attacking us or an escort (and stays so while it is around)
+		std::set<std::uint32_t> ours;
+		for (const auto& c : a_out.contacts)
+			if (c.side == Fleet::Side::kPlayer || c.side == Fleet::Side::kFleet) ours.insert(c.id);
+		for (auto& c : a_out.contacts) {
+			if (c.side != Fleet::Side::kNeutral || c.kind == Fleet::Kind::kCargo) continue;
+			if (c.target && ours.count(c.target)) g_hostile.insert(c.id);
+			if (g_hostile.count(c.id)) c.side = Fleet::Side::kEnemy;
+		}
+		static std::size_t logged = std::size_t(-1);
+		if (logged != a_out.contacts.size()) {
+			logged = a_out.contacts.size();
+			REX::INFO("map: {} contacts around {:08X} ({})", a_out.contacts.size(), g_home, a_out.where);
+		}
+		return true;
+	}
+
+	// ---- ships and crew ----
+
+	void ScanForms()
+	{
+		auto*      map = *reinterpret_cast<std::uint8_t**>(kAllForms.address());
+		const auto now = std::chrono::steady_clock::now();
+		if (!map || (!g_actorIds.empty() && now - g_scanned < std::chrono::minutes(5))) return;
+		g_actorIds.clear();
+		g_crewRefs.clear();
+		g_scanned = now;
+		auto* lock = reinterpret_cast<RE::BSReadWriteLock*>(map + 0x30);
+		lock->LockRead();
+		const auto* entries = *reinterpret_cast<const std::uint8_t* const*>(map + 0x10);
+		const auto  capacity = *reinterpret_cast<const std::uint64_t*>(map + 0x18);
+		for (std::uint64_t i = 0; entries && i < capacity && i < (1ull << 26); ++i) {
+			const auto* e = entries + i * 0x18;
+			if (*reinterpret_cast<const std::int32_t*>(e + 0x10) == -1) continue;  // empty slot
+			const auto* form = *reinterpret_cast<const RE::TESForm* const*>(e + 8);
+			if (!form || *reinterpret_cast<const std::uint32_t*>(e) != form->GetFormID()) continue;
+			const auto type = form->GetFormType();
+			if (type == RE::FormType::kACHR) g_actorIds.push_back(form->GetFormID());
+			if ((type == RE::FormType::kACHR || type == RE::FormType::kREFR) && CrewExtra(form)) g_crewRefs.push_back(form->GetFormID());
+		}
+		lock->UnlockRead();
+		REX::INFO("scan: {} actor references, {} references with a crew list", g_actorIds.size(), g_crewRefs.size());
+	}
+
+	void GameShips(std::vector<Fleet::ShipInfo>& a_ships, std::vector<Fleet::CrewMember>& a_crew)
+	{
+		a_ships.clear();
+		a_crew.clear();
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player) return;
+		if (auto* s = player->GetSpaceship()) g_home = s->GetFormID();
+		ScanForms();
+
+		// the crew: hired, alive
+		std::map<std::uint32_t, RE::Actor*> crew;
+		for (const auto id : g_actorIds) {
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
+			if (!a || a == player || a->IsDeleted() || a->IsDead()) continue;
+			auto* f = CrewFaction();
+			if (f && a->IsInFaction(f)) crew[id] = a;
+		}
+
+		// the ships: the home ship, escorts, and references whose crew list holds hired crew (not outposts)
+		const auto*                            beacon = RE::TESForm::LookupByID(0x002C60E9);  // the outpost beacon
+		std::map<std::uint32_t, std::uint32_t> shipOf;  // crew -> ship
+		std::vector<std::uint32_t>             shipIds;
+		if (g_home) shipIds.push_back(g_home);
+		for (const auto& [id, name] : g_escorts)
+			if (std::find(shipIds.begin(), shipIds.end(), id) == shipIds.end()) shipIds.push_back(id);
+		for (const auto rid : g_crewRefs) {
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(rid);
+			if (!ref) continue;
+			if (beacon && ref->GetBaseObject().get() == beacon) continue;
+			bool ours = false;
+			for (const auto h : CrewHandles(ref))
+				if (const auto id = HandleToId(h); crew.count(id)) {
+					ours = true;
+					shipOf[id] = rid;
+				}
+			if (ours && std::find(shipIds.begin(), shipIds.end(), rid) == shipIds.end()) shipIds.push_back(rid);
+		}
+		// the home ship's crew list too (it may hold crew while the scan is old)
+		if (auto* home = RE::TESForm::LookupByID<RE::TESObjectREFR>(g_home))
+			for (const auto h : CrewHandles(home))
+				if (const auto id = HandleToId(h); crew.count(id)) shipOf[id] = g_home;
+
+		auto* crewAv = ValueInfo("SpaceshipCrewRating");
+		auto* avs = RE::ActorValue::GetSingleton();
+		for (const auto id : shipIds) {
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+			if (!ref || ref->IsDeleted()) continue;
+			Fleet::ShipInfo s;
+			s.id = id;
+			s.name = RefName(ref);
+			if (s.name.empty() && g_escorts.count(id)) s.name = g_escorts[id];
+			s.home = id == g_home;
+			s.fleet = s.home || g_escorts.count(id) > 0;
+			if (RE::Actor* a = AsActor(ref)) {
+				s.hull = Share(a, avs ? avs->health : nullptr);
+				if (crewAv) {
+					const float v = a->GetPermanentActorValue(*crewAv);
+					if (v > 0 && v < 64) s.crewMax = int(v);
+				}
+			}
+			if (!s.home)
+				if (RE::Actor* pilot = ref->GetSpaceshipPilot(); pilot && crew.count(pilot->GetFormID())) s.pilot = pilot->GetFormID();
+			s.where = LocationName(ref);
+			a_ships.push_back(std::move(s));
+		}
+
+		static bool loggedPerks = false;
+		for (const auto& [id, a] : crew) {
+			Fleet::CrewMember m;
+			m.id = id;
+			m.name = RefName(a);
+			const auto it = shipOf.find(id);
+			m.ship = it != shipOf.end() ? it->second : 0;
+			if (!m.ship) m.where = LocationName(a);
+			if (a->perks && a->perks->perkRanks) {
+				for (const auto& pr : *a->perks->perkRanks) {
+					if (!pr.perk || pr.currentRank <= 0) continue;
+					const char* n = pr.perk->GetFullName();
+					if (!n || !*n) continue;
+					Fleet::Skill sk;
+					sk.name = n;
+					sk.rank = std::clamp(int(pr.currentRank), 1, 4);
+					sk.role = Fleet::RoleOf(sk.name);
+					m.skills.push_back(sk);
+				}
+			}
+			if (!loggedPerks && !m.skills.empty()) {
+				loggedPerks = true;
+				REX::INFO("skills of {:08X} '{}':", id, m.name);
+				for (const auto& sk : m.skills) REX::INFO("  '{}' rank {}", sk.name, sk.rank);
+			}
+			a_crew.push_back(std::move(m));
+		}
+		static std::size_t logged = std::size_t(-1);
+		if (logged != a_ships.size() * 1000 + a_crew.size()) {
+			logged = a_ships.size() * 1000 + a_crew.size();
+			REX::INFO("ships: {}, crew: {}", a_ships.size(), a_crew.size());
+			for (const auto& s : a_ships)
+				REX::INFO("  ship {:08X} '{}'{}{} pilot {:08X} crew max {}", s.id, s.name, s.home ? " home" : "", s.fleet ? " fleet" : "", s.pilot, s.crewMax);
+			for (const auto& m : a_crew) REX::INFO("  crew {:08X} '{}' on {:08X} {}", m.id, m.name, m.ship, m.where);
+		}
+	}
+
+	// one worker thread for drawing
+	class Worker
+	{
+	public:
+		void Post(Fleet::Job a_job)
+		{
+			{
+				std::lock_guard lk(m_lock);
+				m_jobs.push_back(std::move(a_job));
+				if (!m_started) {
+					m_started = true;
+					std::thread([this]() { Run(); }).detach();
+				}
+			}
+			m_cv.notify_one();
+		}
+
+	private:
+		void Run()
+		{
+			while (true) {
+				Fleet::Job job;
+				{
+					std::unique_lock lk(m_lock);
+					m_cv.wait(lk, [this]() { return !m_jobs.empty(); });
+					job = std::move(m_jobs.front());
+					m_jobs.pop_front();
+				}
+				try {
+					auto then = job();
+					if (then) {
+						std::lock_guard lk(g_lock);
+						then();
+					}
+				} catch (const std::exception& e) {
+					REX::ERROR("job failed: {}", e.what());
+				} catch (...) {
+					REX::ERROR("job failed");
+				}
+			}
+		}
+
+		std::mutex              m_lock;
+		std::condition_variable m_cv;
+		std::deque<Fleet::Job>  m_jobs;
+		bool                    m_started = false;
+	};
+
+	class PhoneHost : public Fleet::Host
+	{
+	public:
+		void SetPage(const std::string& a_json) override
+		{
+			if (g_api->SetPage(g_app, a_json.c_str()) != 0) REX::WARN("the phone refused a page (see PhoneTest.log)");
+		}
+
+		void SetImage(const std::string& a_name, const Fleet::Image* a_image) override
+		{
+			if (a_image && !a_image->Empty()) g_api->SetImage(g_app, a_name.c_str(), a_image->rgba.data(), a_image->w, a_image->h);
+			else g_api->SetImage(g_app, a_name.c_str(), nullptr, 0, 0);
+		}
+
+		bool StoreGet(int a_scope, const std::string& a_key, std::string& a_value) override
+		{
+			std::string buf(8192, '\0');
+			int32_t     n = g_api->StoreGet(g_app, a_scope, a_key.c_str(), buf.data(), uint32_t(buf.size()));
+			if (n < 0) return false;
+			if (std::size_t(n) >= buf.size()) {
+				buf.assign(std::size_t(n) + 1, '\0');
+				n = g_api->StoreGet(g_app, a_scope, a_key.c_str(), buf.data(), uint32_t(buf.size()));
+				if (n < 0) return false;
+			}
+			a_value.assign(buf.c_str());
+			return true;
+		}
+
+		bool StoreSet(int a_scope, const std::string& a_key, const std::string* a_value) override
+		{
+			return g_api->StoreSet(g_app, a_scope, a_key.c_str(), a_value ? a_value->c_str() : nullptr) == 0;
+		}
+
+		bool Space(const Fleet::Config& a_config, bool a_cargo, Fleet::SpaceView& a_out) override { return GameSpace(a_config, a_cargo, a_out); }
+
+		void Ships(std::vector<Fleet::ShipInfo>& a_ships, std::vector<Fleet::CrewMember>& a_crew) override { GameShips(a_ships, a_crew); }
+
+		bool CtrlHeld() override { return WinLang::CtrlHeld(); }
+
+		void Console(const std::string& a_line) override { RunConsole(a_line); }
+
+		bool FormId(const std::string& a_editorId, uint32_t& a_id) override
+		{
+			const auto* form = RE::TESForm::LookupByEditorID(a_editorId.c_str());
+			a_id = form ? form->GetFormID() : 0;
+			REX::INFO("form '{}': {:08X}", a_editorId, a_id);
+			return a_id != 0;
+		}
+
+		bool GlobalValue(const std::string& a_editorId, float& a_v) override
+		{
+			auto* g = RE::TESForm::LookupByEditorID<RE::TESGlobal>(a_editorId.c_str());
+			if (g) a_v = g->GetValue();
+			REX::INFO("global '{}': {}", a_editorId, g ? std::to_string(a_v) : std::string("not found"));
+			return g != nullptr;
+		}
+
+		void SetTimer(const std::string& a_tag, uint32_t a_ms, bool a_repeat) override { g_api->SetTimer(g_app, a_tag.c_str(), a_ms, a_repeat ? 1 : 0); }
+
+		void Dialog(const std::string& a_tag, const std::string& a_title, const std::string& a_text, const std::string& a_b0, const std::string& a_b1) override
+		{
+			g_api->OpenDialog(g_app, a_tag.c_str(), a_title.c_str(), a_text.c_str(), a_b0.empty() ? nullptr : a_b0.c_str(),
+				a_b1.empty() ? nullptr : a_b1.c_str());
+		}
+
+		void Sound(const std::string& a_name) override { g_api->Sound(g_app, a_name.c_str()); }
+
+		bool PreferGerman() override
+		{
+			if (HAS(LanguageCode)) {
+				const char* code = g_api->LanguageCode();
+				if (code && std::string_view(code) == "de") return true;
+				if (code && *code) return false;
+			}
+			return WinLang::GermanWindows();
+		}
+
+		void Post(Fleet::Job a_job) override { m_worker.Post(std::move(a_job)); }
+
+		void Log(const std::string& a_text) override { REX::INFO("{}", a_text); }
+
+		std::string DataDir() override { return kDataDir; }
+
+		// The canvas page fills the phone's screen under the status bar. Its size follows PhoneTest.ini the way the
+		// phone works it out (as in Squad Link; docs/display-masse.md in the project: 636 x 566 on the test phone).
+		void CanvasSize(int& a_w, int& a_h) override
+		{
+			const auto now = std::chrono::steady_clock::now();
+			if (m_sizeW > 0 && now < m_sizeUntil) {
+				a_w = m_sizeW, a_h = m_sizeH;
+				return;
+			}
+			int   rotate = 0;
+			float aspect = 1.0f, inset[4] = { 0, 0, 0, 0 };  // left, top, right, bottom
+			if (const auto ini = Fleet::ReadFile(std::filesystem::path(kPhoneIni), 1u << 20)) {
+				static constexpr const char* kInsets[4] = { "screen_inset_left=", "screen_inset_top=", "screen_inset_right=", "screen_inset_bottom=" };
+				for (auto line : Fleet::Split(*ini, '\n')) {
+					line = Fleet::Trim(line);
+					if (line.rfind("screen_rotate=", 0) == 0) rotate = std::atoi(line.c_str() + 14);
+					else if (line.rfind("screen_aspect=", 0) == 0) aspect = float(std::atof(line.c_str() + 14));
+					for (int k = 0; k < 4; ++k) {
+						const std::size_t n = std::strlen(kInsets[k]);
+						if (line.rfind(kInsets[k], 0) == 0) inset[k] = std::clamp(float(std::atof(line.c_str() + n)), 0.0f, 0.45f);
+					}
+				}
+			}
+			aspect = std::clamp(aspect, 0.2f, 5.0f);
+			rotate = ((rotate % 360) + 360) % 360 / 90 * 90;
+			const bool sideways = rotate == 90 || rotate == 270;
+			const int  cw = sideways ? 1332 : 756;
+			const int  ch = std::max(16, int(std::lround(float(cw) * aspect)));
+			const int  ix = std::clamp(int(float(cw) * inset[0]), 0, cw - 16), iy = std::clamp(int(float(ch) * inset[1]), 0, ch - 16);
+			const int  iw = std::max(16, cw - ix - int(float(cw) * inset[2])), ih = std::max(16, ch - iy - int(float(ch) * inset[3]));
+			// the status bar: y = H * 0.018, text f = max(14, H * 0.04), its rule at y + f * 1.45, content from rule + 1
+			const float H = float(ih);
+			const int   statusBottom = int(H * 0.018f) + int(std::max(14.0f, H * 0.04f) * 1.45f) + 1;
+			a_w = iw;
+			a_h = std::max(16, ih - statusBottom);
+			if (a_w != m_sizeW || a_h != m_sizeH) REX::INFO("canvas {} x {} (rotate {}, aspect {:.3f})", a_w, a_h, rotate, aspect);
+			m_sizeW = a_w, m_sizeH = a_h;
+			m_sizeUntil = now + std::chrono::seconds(2);
+		}
+
+	private:
+		Worker                                m_worker;
+		int                                   m_sizeW = 0, m_sizeH = 0;
+		std::chrono::steady_clock::time_point m_sizeUntil{};
+	};
+
+	PhoneHost*  g_host = nullptr;
+	Fleet::App* g_fleet = nullptr;
+
+	int32_t OnEvent(void*, const StarPhoneEvent* a_ev)
+	{
+		if (!a_ev || !g_fleet) return 0;
+		Fleet::Event ev;
+		ev.type = int(a_ev->type);
+		ev.target = a_ev->target ? a_ev->target : "";
+		ev.key = a_ev->key;
+		ev.value = a_ev->value;
+		if (a_ev->size >= offsetof(StarPhoneEvent, text) + sizeof(const char*) && a_ev->text) ev.text = a_ev->text;
+		std::lock_guard lk(g_lock);
+		return g_fleet->OnEvent(ev);
+	}
+
+	// a load may bring another character
+	class SaveLoadSink : public RE::BSTEventSink<RE::SaveLoadEvent>
+	{
+	public:
+		RE::BSEventNotifyControl ProcessEvent(const RE::SaveLoadEvent& a_event, RE::BSTEventSource<RE::SaveLoadEvent>*) override
+		{
+			using Op = RE::SaveLoadEvent::OpType;
+			using St = RE::SaveLoadEvent::Status;
+			const auto op = a_event.opType;
+			const bool load = op == Op::kLoadMostRecent || op == Op::kQuickload || op == Op::kLoad || op == Op::kLoadNamedFile;
+			if (load && a_event.status == St::kBegin) {
+				std::lock_guard lk(g_lock);
+				ResetGame();
+				if (g_fleet) g_fleet->OnGameLoad();
+			}
+			return RE::BSEventNotifyControl::kContinue;
+		}
+	};
+	SaveLoadSink g_saveLoadSink;
+
+	void OnMessage(SFSE::MessagingInterface::Message* a_msg)
+	{
+		if (!a_msg) return;
+		if (a_msg->type == SFSE::MessagingInterface::kPostDataLoad) {
+			if (auto* src = RE::SaveLoadEvent::GetEventSource()) {
+				src->RegisterSink(&g_saveLoadSink);
+				REX::INFO("saveload: listening");
+			}
+			return;
+		}
+		if (a_msg->type != SFSE::MessagingInterface::kPostLoad) return;
+		const auto phone = REX::W32::GetModuleHandleW(L"PhoneTest.dll");
+		const auto get = phone ? reinterpret_cast<StarPhone_GetAPI_t>(REX::W32::GetProcAddress(phone, "StarPhone_GetAPI")) : nullptr;
+		g_api = get ? get(STARPHONE_API_VERSION) : nullptr;
+		if (!g_api || !HAS(Fetch)) {
+			REX::WARN("StarPhone Pro Max not found (or too old): no Fleet Link app");
+			g_api = nullptr;
+			return;
+		}
+
+		StarPhoneAppDesc d{};
+		d.size = sizeof(d);
+		d.id = Fleet::kAppId;
+		d.name_zh = "Fleet Link";
+		d.name_en = "Fleet Link";
+		d.icon = 0xE709;  // Airplane (Segoe Fluent Icons)
+		d.drain = 0.06f;
+		d.dir = nullptr;
+		d.on_event = OnEvent;
+		d.flags = STARPHONE_APP_HAS_SETTINGS;
+		g_app = g_api->RegisterApp(&d);
+		if (g_app < 0) {
+			REX::ERROR("the phone did not add the app (too many apps?)");
+			return;
+		}
+		REX::INFO("registered with the phone as app {} (Fleet Link {})", g_app, Fleet::kVersion);
+
+		g_host = new PhoneHost();  // lives as long as the game
+		std::lock_guard lk(g_lock);
+		g_fleet = new Fleet::App(*g_host);
+		g_fleet->Start();
+	}
+}
+
+SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
+{
+	SFSE::Init(a_sfse);
+	if (const auto* msg = SFSE::GetMessagingInterface(); !msg || !msg->RegisterListener(OnMessage)) {
+		REX::ERROR("could not register for SFSE messages");
+	}
+	return true;
+}

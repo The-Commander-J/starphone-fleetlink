@@ -1,0 +1,231 @@
+// Fleet Link's pages as pictures (canvas pages). The app fills in a scene; it is drawn here on the worker thread.
+// Sizes follow the screen (docs: 636 x 566 on the test phone; s = 1 on a 737 pixel high landscape screen).
+#pragma once
+
+#include "core/canvas.h"
+#include "core/fleet.h"
+
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Fleet
+{
+	using Prompts = std::vector<std::pair<std::string, std::string>>;  // key help: (key, label)
+
+	// the colours every page shares
+	namespace Ink
+	{
+		inline constexpr Rgb kGreen{ 79, 194, 122 }, kGreenLine{ 52, 150, 88 }, kBlue{ 74, 159, 224 }, kBlueLine{ 48, 128, 194 },
+			kRed{ 255, 106, 85 }, kRedLine{ 214, 66, 44 }, kYellow{ 243, 198, 62 }, kYellowLine{ 184, 150, 47 }, kGrey{ 74, 82, 94 },
+			kPlanet{ 201, 206, 214 };
+	}
+
+	enum class Glyph { kNone, kInventory, kFleet, kShip, kWarn };
+
+	struct Button
+	{
+		std::string label, right;  // right: a dim note at the right end (menus)
+		bool        enabled = true, danger = false;
+		Glyph       glyph = Glyph::kNone;
+		Rgb         glyphColor = Ink::kGreen;
+	};
+
+	// a popup menu over the page; red = an illegal order
+	struct Menu
+	{
+		bool                open = false;
+		std::string         title, note;  // note: under the items (red when red)
+		std::vector<Button> items;
+		int                 sel = 0;
+		bool                red = false;
+	};
+
+	struct Line
+	{
+		std::string text, right;
+		Rgb         color{ 236, 236, 230 };
+	};
+
+	// ---- the start page: three tiles ----
+	struct TileShip  // the fleet tile: one row per ship
+	{
+		std::string name;
+		float       hull = -1, shield = -1;
+		bool        warn = false, noPilot = false;
+		std::string directive;
+		Rgb         directiveColor{};
+	};
+
+	struct Tile
+	{
+		std::string           title, count;
+		std::vector<Line>     lines;
+		std::vector<TileShip> ships;
+		bool                  enabled = true;
+		std::string           locked;  // shown on a disabled tile
+		int                   preview = 0;  // 0 map, 1 ships, 2 board
+	};
+
+	struct HomeScene
+	{
+		std::string       header, right, combatLabel;
+		bool              combat = false;
+		std::vector<Tile> tiles;
+		int               sel = 0;
+		std::string       optionsLabel;  // the button under the tiles
+		bool              optionsSel = false;
+		Prompts           prompts;
+	};
+
+	// ---- the tactical map ----
+	struct MapContact
+	{
+		uint32_t    id = 0;
+		std::string name;
+		Kind        kind = Kind::kShip;
+		Side        side = Side::kNeutral;
+		float       x = 0, y = 0, z = 0;  // metres in the player's ship frame
+		bool        warn = false;          // shields down (fleet)
+		uint32_t    target = 0;
+	};
+
+	struct Field  // a value changed with left / right (distance, directive), or a button
+	{
+		std::string label, value;
+		Rgb         color{ 236, 236, 230 };
+		bool        button = false, danger = false;
+	};
+
+	struct Panel
+	{
+		bool                                                    show = false;
+		std::string                                             title, sub;
+		Rgb                                                     titleColor{ 236, 236, 230 }, edge = Ink::kBlueLine;
+		float                                                   hull = -2, shield = -2;  // -2: no bar, -1 unknown
+		std::string                                             shieldText;  // instead of the shield bar ("ausgefallen")
+		std::string                                             hullLabel = "Hull", shieldLabel = "Shield";
+		std::vector<std::pair<std::string, std::vector<Line>>> sections;    // ANGEGRIFFEN VON, ZIEL, INHALT
+		std::vector<std::pair<std::string, std::string>>        facts;       // label, value (Gewicht, Wert)
+		std::vector<Field>                                      fields;
+		int                                                     field = -1;  // the focused field (-1: the map has the focus)
+		std::string                                             hint;        // at the bottom ("Enter: Befehle für ...")
+	};
+
+	struct RadarScene
+	{
+		std::string             header, right, combatLabel;
+		bool                    combat = false;
+		std::vector<std::pair<Glyph, std::string>> legend;
+		std::string             allNamesNote;
+		std::vector<MapContact> contacts;
+		uint32_t                sel = 0;
+		bool                    allLabels = false;
+		float                   ring = 750;  // the follow distance ring (metres)
+		float                   range = 1500;
+		int                     blink = 0;   // animation step (warnings blink)
+		Panel                   panel;
+		Menu                    menu;
+		Prompts                 prompts;
+		std::string             promptsLeft;
+		std::string             empty;  // no contacts
+	};
+
+	// ---- the fleet: ships ----
+	struct ShipRow
+	{
+		std::string name, sub, chip;
+		Rgb         chipColor{}, bar{};
+		bool        home = false, dashed = false;
+	};
+
+	struct FleetScene
+	{
+		std::string          header, right;
+		std::vector<ShipRow> rows;
+		int                  sel = 0;
+		Panel                panel;
+		std::vector<Button>  actions;
+		int                  action = -1;  // the focused action (-1: the list)
+		Menu                 menu;
+		Prompts              prompts;
+		std::string          empty;
+	};
+
+	// ---- the crew board ----
+	struct Card
+	{
+		std::string name, sub;
+		bool        pilot = false;  // green, with the plane
+		bool        need = false;   // "pilot missing" (yellow, dashed)
+		bool        add = false;    // "+ n free"
+		bool        full = false;   // "full"
+	};
+
+	struct Column
+	{
+		std::string                                   title, count;
+		Rgb                                           top = Ink::kBlueLine;
+		std::vector<std::pair<std::string, Rgb>>      chips;  // WAF / SCH / TEC with their state colour
+		std::vector<std::pair<std::string, std::vector<Card>>> groups;  // role heading, cards
+		bool                                          crew = false;  // the first column (free crew)
+	};
+
+	struct Skills
+	{
+		bool                                     open = false;
+		std::string                              title, note;
+		std::vector<std::pair<std::string, int>> rows;  // name, rank 1..4
+	};
+
+	struct BoardScene
+	{
+		std::string         header, right;
+		std::vector<Column> columns;
+		int                 first = 0;  // the first column shown after the crew column
+		int                 col = 0, card = 0;  // the selected card: column, index over all its cards
+		Menu                menu;
+		Skills              skills;
+		Prompts             prompts;
+		std::string         promptsLeft;
+	};
+
+	// ---- options ----
+	struct OptionRow
+	{
+		std::string label, desc, value;
+		int         toggle = -1;     // -1: a choice (‹ value ›), 0 off, 1 on
+		bool        warn = false;    // a warning triangle in front (grey, yellow when on)
+		bool        danger = false;  // on = red
+	};
+
+	struct OptionsScene
+	{
+		std::string            header, right;
+		std::vector<OptionRow> rows;
+		int                    sel = 0;
+		Prompts                prompts;
+		std::string            promptsLeft;
+		Rgb                    leftColor{ 150, 158, 168 };
+	};
+
+	struct MessageScene
+	{
+		std::string header, title, text;
+		Prompts     prompts;
+	};
+
+	Image DrawHome(const HomeScene& a_s, int a_w, int a_h);
+	Image DrawRadar(const RadarScene& a_s, int a_w, int a_h);
+	Image DrawFleet(const FleetScene& a_s, int a_w, int a_h);
+	Image DrawBoard(const BoardScene& a_s, int a_w, int a_h);
+	Image DrawOptions(const OptionsScene& a_s, int a_w, int a_h);
+	Image DrawMessage(const MessageScene& a_s, int a_w, int a_h);
+
+	// the map's projection (for the tests): a contact's point on the tilted plane and its symbol's height
+	struct MapGeo
+	{
+		float cx = 0, cy = 0, rx = 0, ry = 0, range = 1500, zScale = 0;
+		void  Project(float x, float y, float z, float& a_fx, float& a_fy, float& a_ty) const;  // foot and symbol y
+	};
+}

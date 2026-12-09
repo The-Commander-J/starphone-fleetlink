@@ -1,0 +1,1486 @@
+#include "core/app.h"
+
+#include "core/util.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace Fleet
+{
+	namespace
+	{
+		const char* const kArrowsLR = "\xE2\x86\x90\xE2\x86\x92";
+		const char* const kArrowsUD = "\xE2\x86\x91\xE2\x86\x93";
+		const char* const kDot = " \xC2\xB7 ";
+
+		std::string Meters(float a_m, bool a_german)
+		{
+			char buf[32];
+			if (a_m >= 1000.0f) std::snprintf(buf, sizeof(buf), "%.1f km", a_m / 1000.0f);
+			else std::snprintf(buf, sizeof(buf), "%.0f m", a_m);
+			std::string s = buf;
+			if (a_german)
+				for (auto& ch : s)
+					if (ch == '.') ch = ',';
+			return s;
+		}
+
+		std::string Upper(std::string a_text)
+		{
+			for (auto& ch : a_text)
+				if (ch >= 'a' && ch <= 'z') ch = char(ch - 'a' + 'A');
+			return a_text;
+		}
+
+		Rgb SideColor(const Contact& a_c)
+		{
+			if (a_c.kind == Kind::kPlanet) return Ink::kPlanet;
+			if (a_c.kind == Kind::kCargo) return Rgb{ 236, 236, 230 };
+			switch (a_c.side) {
+			case Side::kPlayer:
+			case Side::kFleet: return Ink::kGreen;
+			case Side::kEnemy: return Ink::kRed;
+			default: return Ink::kBlue;
+			}
+		}
+
+		// the fields of a ship's panel: 0 distance, 1 directive, 2 inventory, 3 GRV jump
+		std::vector<int> FieldKinds(const ShipInfo& a_ship)
+		{
+			if (a_ship.home) return { 2 };
+			return { 0, 1, 2, 3 };
+		}
+
+		constexpr int kMaxMenuItems = 7;
+	}
+
+	App::App(Host& a_host) :
+		m_host(a_host), m_config(Config::Defaults())
+	{}
+
+	bool App::German() const
+	{
+		return m_settings.language == 1 || (m_settings.language == 0 && m_host.PreferGerman());
+	}
+
+	void App::Start()
+	{
+		std::string s;
+		if (m_host.StoreGet(kGlobal, "settings", s)) m_settings.Load(s);
+		LoadConfig();
+	}
+
+	void App::SaveSettings()
+	{
+		const std::string s = m_settings.Save();
+		m_host.StoreSet(kGlobal, "settings", &s);
+	}
+
+	void App::LoadConfig()
+	{
+		m_config = Config::Defaults();
+		const auto path = PathFromUtf8(m_host.DataDir()) / kIniName;
+		if (const auto text = ReadFile(path, 1u << 20)) {
+			m_config.version = 0;  // the file's own
+			m_config.Parse(*text);
+			if (m_config.version < kConfigVersion) {
+				// an older file: keep it as .bak and write the new defaults
+				WriteFile(PathFromUtf8(Utf8(path) + ".bak"), *text);
+				m_config = Config::Defaults();
+				if (WriteFile(path, Config::DefaultText())) m_host.Log(std::string("updated ") + kIniName + " (old one kept as .bak)");
+			}
+		} else if (WriteFile(path, Config::DefaultText())) {
+			m_host.Log(std::string("wrote ") + kIniName + " with the default commands");
+		}
+		std::string have;
+		for (int c = 0; c < int(Cmd::kCount); ++c)
+			if (m_config.Has(Cmd(c))) have += std::string(have.empty() ? "" : ", ") + CmdKey(Cmd(c));
+		m_host.Log("commands set up: " + (have.empty() ? std::string("none") : have));
+	}
+
+	// ---- per character: what Fleet Link set for each ship (Fleet Commander does not tell) ----
+
+	bool App::LoadCharacter()
+	{
+		std::string text;
+		if (!m_host.StoreGet(kCharacter, "fleet", text)) {
+			// none saved yet, or no character: a write tells them apart
+			const std::string empty = "{}";
+			if (!m_host.StoreSet(kCharacter, "fleet", &empty)) {
+				m_charLoaded = false;
+				return false;
+			}
+			text = empty;
+		}
+		m_distance.clear();
+		m_directive.clear();
+		const auto j = nlohmann::json::parse(text, nullptr, false);
+		if (j.is_object()) {
+			try {
+				for (const auto& [key, map] : { std::pair<const char*, std::map<uint32_t, int>*>{ "distance", &m_distance }, { "directive", &m_directive } })
+					if (j.contains(key) && j[key].is_object())
+						for (const auto& [k, v] : j[key].items())
+							if (const uint32_t id = ParseHex(k); id && v.is_number_integer()) (*map)[id] = v.get<int>();
+			} catch (...) {
+			}
+		}
+		m_charLoaded = true;
+		return true;
+	}
+
+	void App::SaveCharacter()
+	{
+		if (!m_charLoaded) return;
+		nlohmann::json j = { { "v", 1 }, { "distance", nlohmann::json::object() }, { "directive", nlohmann::json::object() } };
+		for (const auto& [id, v] : m_distance) j["distance"][Hex8(id)] = v;
+		for (const auto& [id, v] : m_directive) j["directive"][Hex8(id)] = v;
+		const std::string text = j.dump();
+		m_host.StoreSet(kCharacter, "fleet", &text);
+	}
+
+	void App::Refresh(bool a_ships)
+	{
+		SpaceView v;
+		if (!m_host.Space(m_config, m_settings.cargo, v)) v = SpaceView{};
+		m_space = std::move(v);
+		if (a_ships) m_host.Ships(m_ships, m_crew);
+		// ships of the player's fleet that fly around us are escorts; the list gets their state from the map
+		for (auto& c : m_space.contacts) {
+			for (auto& s : m_ships) {
+				if (s.id != c.id) continue;
+				if (c.side != Side::kPlayer && s.fleet && !s.home) c.side = Side::kFleet;
+				if (c.hull >= 0) s.hull = c.hull;
+				if (c.shield >= 0) s.shield = c.shield;
+				s.distance = c.side == Side::kPlayer ? -1 : c.Distance();
+			}
+		}
+		if (m_view == View::kRadar && !Find(m_mapSel)) {
+			m_mapSel = 0;
+			m_field = -1;
+			for (const auto& c : m_space.contacts)
+				if (c.side == Side::kPlayer) m_mapSel = c.id;
+		}
+	}
+
+	// ---- the map ----
+
+	const Contact* App::Find(uint32_t a_id) const
+	{
+		if (!a_id) return nullptr;
+		for (const auto& c : m_space.contacts)
+			if (c.id == a_id) return &c;
+		return nullptr;
+	}
+
+	const ShipInfo* App::Ship(uint32_t a_id) const
+	{
+		for (const auto& s : m_ships)
+			if (s.id == a_id) return &s;
+		return nullptr;
+	}
+
+	std::vector<const Contact*> App::Escorts() const
+	{
+		std::vector<const Contact*> out;
+		for (const auto& c : m_space.contacts)
+			if (c.side == Side::kFleet && c.kind == Kind::kShip) out.push_back(&c);
+		std::sort(out.begin(), out.end(), [](const Contact* a, const Contact* b) { return a->Distance() < b->Distance(); });
+		return out;
+	}
+
+	std::vector<const Contact*> App::Cycle(bool a_fleet) const
+	{
+		std::vector<const Contact*> out;
+		if (a_fleet) {
+			// up / down: the player's ship, then the escorts by distance
+			for (const auto& c : m_space.contacts)
+				if (c.side == Side::kPlayer) out.push_back(&c);
+			for (const auto* c : Escorts()) out.push_back(c);
+			return out;
+		}
+		// left / right: everything else, clockwise from straight ahead
+		for (const auto& c : m_space.contacts)
+			if (c.side != Side::kPlayer && c.side != Side::kFleet && c.kind != Kind::kPlanet) out.push_back(&c);
+		std::sort(out.begin(), out.end(), [](const Contact* a, const Contact* b) {
+			const float pa = std::atan2(a->x, a->y), pb = std::atan2(b->x, b->y);
+			return pa != pb ? pa < pb : a->Distance() < b->Distance();
+		});
+		return out;
+	}
+
+	bool App::Illegal(const Contact& a_c) const
+	{
+		return a_c.side == Side::kNeutral && (a_c.kind == Kind::kShip || a_c.kind == Kind::kStation);
+	}
+
+	bool App::Attackable(const Contact& a_c) const
+	{
+		if (a_c.kind == Kind::kCargo || a_c.kind == Kind::kPlanet) return false;
+		if (a_c.side == Side::kEnemy) return true;
+		return Illegal(a_c) && m_settings.illegal;
+	}
+
+	int App::DistanceOf(uint32_t a_ship) const
+	{
+		const auto it = m_distance.find(a_ship);
+		return it != m_distance.end() ? it->second : 750;
+	}
+
+	Directive App::DirectiveOf(uint32_t a_ship) const
+	{
+		const auto it = m_directive.find(a_ship);
+		return it != m_directive.end() ? Directive(std::clamp(it->second, 0, 3)) : Directive::kUnknown;
+	}
+
+	std::string App::DirectiveName(Directive a_d) const
+	{
+		switch (a_d) {
+		case Directive::kShieldsDown: return "Jump at shields down";
+		case Directive::kHullBreach: return "Jump at hull breach";
+		case Directive::kNoRetreat: return "No retreat";
+		default: return T("Nicht gesetzt", "Not set");
+		}
+	}
+
+	Rgb App::DirectiveColor(Directive a_d) const
+	{
+		switch (a_d) {
+		case Directive::kShieldsDown: return Ink::kGreen;
+		case Directive::kHullBreach: return Ink::kYellow;
+		case Directive::kNoRetreat: return Ink::kRed;
+		default: return Rgb{ 150, 158, 168 };
+		}
+	}
+
+	int App::RadarKey(int a_key)
+	{
+		if (m_menu.open) return MenuKey(a_key);
+		if (m_field >= 0) return FieldKey(a_key);
+		switch (a_key) {
+		case kUp:
+		case kDown:
+		case kLeft:
+		case kRight: {
+			const auto list = Cycle(a_key == kUp || a_key == kDown);
+			if (list.empty()) return 1;
+			const int n = int(list.size());
+			int       at = -1;
+			for (int i = 0; i < n; ++i)
+				if (list[std::size_t(i)]->id == m_mapSel) at = i;
+			const int step = a_key == kDown || a_key == kRight ? 1 : -1;
+			at = at < 0 ? (step > 0 ? 0 : n - 1) : (at + step + n) % n;
+			m_mapSel = list[std::size_t(at)]->id;
+			break;
+		}
+		case kEnter: {
+			const Contact* c = Find(m_mapSel);
+			if (!c) return 1;
+			if (c->side == Side::kFleet) {
+				m_field = 0;
+				break;
+			}
+			if (c->side == Side::kPlayer || c->kind == Kind::kCargo || c->kind == Kind::kPlanet) {
+				m_host.Sound("back");
+				return 1;
+			}
+			// an attack order: the whole fleet, or one ship
+			const auto escorts = Escorts();
+			const bool illegal = Illegal(*c), allowed = Attackable(*c);
+			m_menu = {};
+			m_menu.open = true;
+			m_menu.red = illegal && allowed;
+			m_menu.title = Upper(T("Angriffsbefehl: ", "Attack order: ")) + c->name;
+			MenuItem all;
+			all.button.label = T("Ganze Flotte greift an", "Whole fleet attacks");
+			all.button.glyph = Glyph::kFleet;
+			all.button.glyphColor = illegal ? Ink::kRed : Ink::kGreen;
+			all.button.enabled = allowed && escorts.size() > 1;
+			all.act = Act::kAttackAll;
+			all.other = c->id;
+			if (escorts.size() > 1) m_menu.items.push_back(all);
+			for (const auto* e : escorts) {
+				if (int(m_menu.items.size()) >= kMaxMenuItems) break;
+				MenuItem it;
+				it.button.label = e->name + T(" greift an", " attacks");
+				it.button.right = Meters(e->Distance(), German());
+				it.button.glyph = Glyph::kShip;
+				it.button.glyphColor = illegal ? Ink::kRed : Ink::kGreen;
+				it.button.enabled = allowed;
+				it.act = Act::kAttack;
+				it.id = e->id;
+				it.other = c->id;
+				m_menu.items.push_back(it);
+			}
+			if (escorts.empty()) {
+				MenuItem none;
+				none.button.label = T("Keine Begleitschiffe im All", "No escorts in space");
+				none.button.enabled = false;
+				m_menu.items.push_back(none);
+			}
+			if (illegal && allowed) m_menu.note = T("Illegales Ziel. Kopfgeld und Notruf an lokale Autorität möglich.",
+				"Illegal target. Bounty and a distress call to the local authority possible.");
+			else if (illegal)
+				m_menu.note = T("Neutrales Ziel. Sicherheitsprotokolle aktiv (in den Optionen deaktivierbar).",
+					"Neutral target. Safety protocols are on (they can be disabled in the options).");
+			m_menu.sel = 0;
+			break;
+		}
+		case kBack:
+			m_view = View::kHome;
+			break;
+		default: return 0;
+		}
+		m_host.Sound("move");
+		Redraw();
+		return 1;
+	}
+
+	int App::FieldKey(int a_key)
+	{
+		const Contact* c = Find(m_mapSel);
+		if (!c || c->side != Side::kFleet) {
+			m_field = -1;
+			Redraw();
+			return 1;
+		}
+		ShipInfo info;
+		if (const ShipInfo* s = Ship(c->id)) info = *s;
+		else info.id = c->id, info.name = c->name;
+		const auto kinds = FieldKinds(info);
+		if (a_key == kBack) {
+			m_field = -1;
+			m_host.Sound("move");
+			Redraw();
+			return 1;
+		}
+		if (a_key == kUp || a_key == kDown) {
+			const int n = int(kinds.size());
+			m_field = std::clamp(m_field + (a_key == kDown ? 1 : -1), 0, n - 1);
+			m_host.Sound("move");
+			Redraw();
+			return 1;
+		}
+		m_fleetField = m_field;  // the same handler as the fleet page
+		const int r = ShipFieldKey(info, a_key);
+		m_field = m_fleetField;
+		return r;
+	}
+
+	// ---- commands ----
+
+	void App::NotSetUp(Cmd a_cmd)
+	{
+		m_host.Sound("back");
+		m_host.Dialog("info", T("Noch nicht eingerichtet", "Not set up yet"),
+			T("Für diesen Befehl steht noch kein Eintrag in Data\\SFSE\\Plugins\\StarPhoneFleetLink.ini (Abschnitt [commands], Schlüssel ",
+				"There is no entry for this command in Data\\SFSE\\Plugins\\StarPhoneFleetLink.ini yet (section [commands], key ") +
+				CmdKey(a_cmd) + T("). Dort die Funktion von Fleet Commander eintragen.", "). Put the function of Fleet Commander there."),
+			"OK", "");
+	}
+
+	bool App::RunLines(const std::vector<std::string>& a_lines)
+	{
+		std::vector<std::string> ready;
+		for (const auto& l : a_lines) {
+			std::string r = Config::Resolve(
+				l, [this](const std::string& a_edid, uint32_t& a_id) { return m_host.FormId(a_edid, a_id); },
+				[this](const std::string& a_edid, float& a_v) { return m_host.GlobalValue(a_edid, a_v); });
+			if (r.empty()) {
+				m_host.Log("cannot run (a quest is missing): " + l);
+				m_host.Sound("back");
+				m_host.Dialog("info", T("Befehl nicht möglich", "Command not possible"),
+					T("Eine Quest dafür fehlt im Spiel. Ist Fleet Commander installiert? Die Zeile steht in "
+					  "Data\\SFSE\\Plugins\\StarPhoneFleetLink.ini.",
+						"A quest it needs is missing. Is Fleet Commander installed? The line is in "
+						"Data\\SFSE\\Plugins\\StarPhoneFleetLink.ini."),
+					"OK", "");
+				return false;
+			}
+			ready.push_back(std::move(r));
+		}
+		for (const auto& r : ready) m_host.Console(r);
+		return true;
+	}
+
+	bool App::Run(Cmd a_cmd, const Config::Args& a_args)
+	{
+		const auto lines = m_config.Lines(a_cmd, a_args);
+		if (lines.empty()) {
+			NotSetUp(a_cmd);
+			return false;
+		}
+		return RunLines(lines);
+	}
+
+	// ---- menus ----
+
+	Menu App::MenuScene() const
+	{
+		Menu m;
+		m.open = m_menu.open;
+		m.title = m_menu.title;
+		m.note = m_menu.note;
+		m.red = m_menu.red;
+		m.sel = m_menu.sel;
+		for (const auto& it : m_menu.items) m.items.push_back(it.button);
+		return m;
+	}
+
+	int App::MenuKey(int a_key)
+	{
+		const int n = int(m_menu.items.size());
+		switch (a_key) {
+		case kUp:
+			if (n) m_menu.sel = (m_menu.sel + n - 1) % n;
+			break;
+		case kDown:
+			if (n) m_menu.sel = (m_menu.sel + 1) % n;
+			break;
+		case kLeft:
+		case kRight: return 1;
+		case kEnter: {
+			if (m_menu.sel < 0 || m_menu.sel >= n) return 1;
+			const MenuItem it = m_menu.items[std::size_t(m_menu.sel)];
+			if (!it.button.enabled) {
+				m_host.Sound("back");
+				return 1;
+			}
+			RunAct(it);
+			Redraw();
+			return 1;
+		}
+		case kBack: m_menu.open = false; break;
+		default: return 0;
+		}
+		m_host.Sound("move");
+		Redraw();
+		return 1;
+	}
+
+	void App::RunAct(const MenuItem& a_item)
+	{
+		switch (a_item.act) {
+		case Act::kAttackAll: {
+			// every escort; one line set per ship
+			if (!m_config.Has(Cmd::kAttack)) {
+				NotSetUp(Cmd::kAttack);
+				return;
+			}
+			bool ok = true;
+			for (const auto* e : Escorts()) {
+				Config::Args a;
+				a.id = e->id, a.target = a_item.other;
+				ok = RunLines(m_config.Lines(Cmd::kAttack, a)) && ok;
+				if (!ok) return;
+			}
+			m_host.Log("attack order: whole fleet on " + Hex8(a_item.other));
+			m_host.Sound("ok");
+			m_menu.open = false;
+			return;
+		}
+		case Act::kAttack: {
+			Config::Args a;
+			a.id = a_item.id, a.target = a_item.other;
+			if (!Run(Cmd::kAttack, a)) return;
+			m_host.Log("attack order: " + Hex8(a_item.id) + " on " + Hex8(a_item.other));
+			m_host.Sound("ok");
+			m_menu.open = false;
+			return;
+		}
+		case Act::kAssign:
+		case Act::kUnassign:
+		case Act::kPilot: {
+			Config::Args a;
+			a.id = a_item.id, a.ship = a_item.other;
+			const Cmd cmd = a_item.act == Act::kAssign ? Cmd::kAssign : a_item.act == Act::kUnassign ? Cmd::kUnassign : Cmd::kPilot;
+			if (!Run(cmd, a)) return;
+			m_host.Sound("ok");
+			m_menu.open = false;
+			Refresh(true);
+			return;
+		}
+		case Act::kSkills:
+			m_menu.open = false;
+			m_skills = true;
+			m_skillsId = a_item.id;
+			m_host.Sound("move");
+			return;
+		case Act::kFire: {
+			const CrewMember* m = Member(a_item.id);
+			if (!m_config.Has(Cmd::kFire)) {
+				NotSetUp(Cmd::kFire);
+				return;
+			}
+			m_pending = a_item.id;
+			m_host.Dialog("fire", T("Crewmitglied entlassen?", "Dismiss crew member?"),
+				(m ? m->name : std::string("?")) + T(" verlässt deine Crew.", " leaves your crew."), T("Entlassen", "Dismiss"), T("Abbrechen", "Cancel"));
+			return;
+		}
+		default: return;
+		}
+	}
+
+	// ---- ships ----
+
+	std::vector<const ShipInfo*> App::FleetShips() const
+	{
+		std::vector<const ShipInfo*> out;
+		for (const auto& s : m_ships)
+			if (s.home) out.push_back(&s);
+		for (const auto& s : m_ships)
+			if (!s.home && s.fleet) out.push_back(&s);
+		for (const auto& s : m_ships)
+			if (!s.home && !s.fleet) out.push_back(&s);
+		return out;
+	}
+
+	std::vector<Field> App::ShipFields(const ShipInfo& a_ship) const
+	{
+		std::vector<Field> out;
+		for (const int k : FieldKinds(a_ship)) {
+			Field f;
+			switch (k) {
+			case 0:
+				f.label = T("DISTANZ", "DISTANCE");
+				f.value = Meters(float(DistanceOf(a_ship.id)), German());
+				break;
+			case 1: {
+				const Directive d = DirectiveOf(a_ship.id);
+				f.label = T("DIREKTIVE", "DIRECTIVE");
+				f.value = DirectiveName(d);
+				f.color = DirectiveColor(d);
+				break;
+			}
+			case 2:
+				f.value = T("Inventar", "Inventory");
+				f.button = true;
+				break;
+			default:
+				f.value = T("GRV Sprung", "GRV Jump");
+				f.button = true;
+				f.danger = true;
+			}
+			out.push_back(f);
+		}
+		return out;
+	}
+
+	int App::ShipFieldKey(const ShipInfo& a_ship, int a_key)
+	{
+		const auto kinds = FieldKinds(a_ship);
+		if (m_fleetField < 0 || m_fleetField >= int(kinds.size())) return 1;
+		const int kind = kinds[std::size_t(m_fleetField)];
+		Config::Args a;
+		a.id = a_ship.id;
+		if ((a_key == kLeft || a_key == kRight) && kind == 0) {
+			constexpr int n = int(std::size(kDistances));
+			int           at = 0;
+			const int     cur = DistanceOf(a_ship.id);
+			for (int i = 0; i < n; ++i)
+				if (kDistances[i] <= cur) at = i;
+			at = std::clamp(at + (a_key == kRight ? 1 : -1), 0, n - 1);
+			if (kDistances[at] == cur) return 1;
+			a.value = kDistances[at];
+			if (!Run(Cmd::kDistance, a)) return 1;
+			m_distance[a_ship.id] = a.value;
+			SaveCharacter();
+			m_host.Sound("move");
+			Redraw();
+			return 1;
+		}
+		if ((a_key == kLeft || a_key == kRight) && kind == 1) {
+			int d = int(DirectiveOf(a_ship.id));
+			d = d == int(Directive::kUnknown) ? (a_key == kRight ? 0 : 2) : (d + (a_key == kRight ? 1 : 2)) % 3;
+			a.value = d;
+			if (!Run(Cmd::kDirective, a)) return 1;
+			m_directive[a_ship.id] = d;
+			SaveCharacter();
+			m_host.Sound("move");
+			Redraw();
+			return 1;
+		}
+		if (a_key == kEnter && kind == 2) {
+			if (Run(Cmd::kInventory, a)) m_host.Sound("ok");
+			return 1;
+		}
+		if (a_key == kEnter && kind == 3) {
+			if (!m_config.Has(Cmd::kJump)) {
+				NotSetUp(Cmd::kJump);
+				return 1;
+			}
+			m_pending = a_ship.id;
+			m_host.Dialog("jump", T("GRV Sprung?", "GRV jump?"),
+				a_ship.name + T(" springt aus dem System und verlässt den Kampf.", " jumps out of the system and leaves the fight."), T("Springen", "Jump"),
+				T("Abbrechen", "Cancel"));
+			return 1;
+		}
+		return 1;
+	}
+
+	int App::FleetKey(int a_key)
+	{
+		const auto ships = FleetShips();
+		if (ships.empty()) {
+			if (a_key == kBack) {
+				m_view = View::kHome;
+				Redraw();
+			}
+			return 1;
+		}
+		m_fleetSel = std::clamp(m_fleetSel, 0, int(ships.size()) - 1);
+		const ShipInfo& ship = *ships[std::size_t(m_fleetSel)];
+		const int       fields = int(FieldKinds(ship).size());
+		if (m_fleetField >= 0) {
+			if (a_key == kBack) m_fleetField = -1;
+			else if (a_key == kUp || a_key == kDown) m_fleetField = std::clamp(m_fleetField + (a_key == kDown ? 1 : -1), 0, fields - 1);
+			else return ShipFieldKey(ship, a_key);
+			m_host.Sound("move");
+			Redraw();
+			return 1;
+		}
+		switch (a_key) {
+		case kUp: m_fleetSel = (m_fleetSel + int(ships.size()) - 1) % int(ships.size()); break;
+		case kDown: m_fleetSel = (m_fleetSel + 1) % int(ships.size()); break;
+		case kEnter:
+		case kRight: m_fleetField = 0; break;
+		case kLeft: return 1;
+		case kBack: m_view = View::kHome; break;
+		default: return 0;
+		}
+		m_host.Sound("move");
+		Redraw();
+		return 1;
+	}
+
+	// ---- the crew board ----
+
+	const CrewMember* App::Member(uint32_t a_id) const
+	{
+		for (const auto& m : m_crew)
+			if (m.id == a_id) return &m;
+		return nullptr;
+	}
+
+	std::string App::RoleName(Role a_role, bool a_short) const
+	{
+		switch (a_role) {
+		case Role::kPilot: return a_short ? "PIL" : T("PILOTEN", "PILOTS");
+		case Role::kWeapons: return a_short ? T("WAF", "WPN") : T("WAFFEN", "WEAPONS");
+		case Role::kShields: return a_short ? T("SCH", "SHD") : T("SCHILDE", "SHIELDS");
+		case Role::kTech: return a_short ? T("TEC", "ENG") : T("TECHNIK", "ENGINEERING");
+		default: return a_short ? "" : T("WEITERE", "OTHERS");
+		}
+	}
+
+	std::string App::SkillLine(const CrewMember& a_m, bool a_pilot) const
+	{
+		// the best ship skill with its rank (a pilot: piloting; a station's role before leadership), then how many more
+		const Skill* best = nullptr;
+		int          more = 0;
+		auto         score = [a_pilot](const Skill& s) { return s.rank * 10 + (s.role != Role::kOther ? 100 : 0) + (a_pilot && s.role == Role::kPilot ? 1000 : 0); };
+		for (const auto& s : a_m.skills) {
+			bool ship = false;
+			RoleOf(s.name, &ship);
+			if (!ship) continue;
+			if (!best || score(s) > score(*best)) {
+				if (best) ++more;
+				best = &s;
+			} else ++more;
+		}
+		if (!best) return a_m.skills.empty() ? T("Keine Schiffsfähigkeit", "No ship skill") : a_m.skills.front().name;
+		std::string out = best->name + " " + std::to_string(best->rank);
+		if (more) out += "  +" + std::to_string(more);
+		return out;
+	}
+
+	std::vector<App::BoardColumn> App::BoardColumns() const
+	{
+		auto byRole = [this](std::vector<const CrewMember*>& a_list) {
+			std::stable_sort(a_list.begin(), a_list.end(), [](const CrewMember* a, const CrewMember* b) {
+				const int ra = int(a->MainRole()), rb = int(b->MainRole());
+				return ra != rb ? ra < rb : a->name < b->name;
+			});
+		};
+		std::vector<BoardColumn> out;
+		BoardColumn free;
+		std::vector<const CrewMember*> list;
+		for (const auto& m : m_crew)
+			if (!m.dead && !m.ship) list.push_back(&m);
+		byRole(list);
+		for (const auto* m : list) free.cards.push_back({ BoardCard::kCrew, m->id });
+		out.push_back(free);
+		for (const auto* s : FleetShips()) {
+			BoardColumn col;
+			col.ship = s->id;
+			if (!s->home && !s->pilot) col.cards.push_back({ BoardCard::kNeedPilot, 0 });
+			std::vector<const CrewMember*> on;
+			for (const auto& m : m_crew)
+				if (!m.dead && m.ship == s->id) on.push_back(&m);
+			byRole(on);
+			// the pilot first
+			std::stable_partition(on.begin(), on.end(), [s](const CrewMember* m) { return s->pilot && m->id == s->pilot; });
+			for (const auto* m : on) col.cards.push_back({ BoardCard::kCrew, m->id });
+			if (s->crewMax < 0 || int(on.size()) < s->crewMax) col.cards.push_back({ BoardCard::kAdd, 0 });
+			else col.cards.push_back({ BoardCard::kFull, 0 });
+			out.push_back(col);
+		}
+		return out;
+	}
+
+	void App::OpenCardMenu(const BoardColumn& a_col, const BoardCard& a_card)
+	{
+		m_menu = {};
+		const ShipInfo* ship = a_col.ship ? Ship(a_col.ship) : nullptr;
+		auto            add = [&](const std::string& a_label, Act a_act, uint32_t a_id, uint32_t a_other, bool a_danger = false) {
+            if (int(m_menu.items.size()) >= kMaxMenuItems) return;
+            MenuItem it;
+            it.button.label = a_label;
+            it.button.danger = a_danger;
+            it.act = a_act;
+            it.id = a_id;
+            it.other = a_other;
+            m_menu.items.push_back(it);
+		};
+		switch (a_card.kind) {
+		case BoardCard::kCrew: {
+			const CrewMember* m = Member(a_card.id);
+			if (!m) return;
+			m_menu.title = Upper(m->name);
+			if (ship) {
+				add(T("Vom Schiff nehmen", "Take off the ship"), Act::kUnassign, m->id, ship->id);
+				if (!ship->home && ship->pilot != m->id && m->CanPilot()) add(T("Als Pilot einsetzen", "Make pilot"), Act::kPilot, m->id, ship->id);
+			}
+			for (const auto* s : FleetShips())
+				if (!ship || s->id != ship->id)
+					add((ship ? T("Versetzen: ", "Move to: ") : T("Stationieren: ", "Station on: ")) + s->name, Act::kAssign, m->id, s->id);
+			add(T("Fähigkeiten", "Skills"), Act::kSkills, m->id, 0);
+			add(T("Entlassen", "Dismiss"), Act::kFire, m->id, 0, true);
+			// the skills and the dismissal stay in reach when there are many ships
+			if (int(m_menu.items.size()) >= kMaxMenuItems && (m_menu.items.back().act != Act::kFire)) {
+				m_menu.items.resize(kMaxMenuItems - 2);
+				add(T("Fähigkeiten", "Skills"), Act::kSkills, m->id, 0);
+				add(T("Entlassen", "Dismiss"), Act::kFire, m->id, 0, true);
+			}
+			break;
+		}
+		case BoardCard::kAdd: {
+			if (!ship) return;
+			m_menu.title = Upper(ship->name) + T(": CREW STATIONIEREN", ": STATION CREW");
+			for (const auto& m : m_crew)
+				if (!m.dead && !m.ship) add(m.name, Act::kAssign, m.id, ship->id);
+			if (m_menu.items.empty()) {
+				add(T("Keine freie Crew", "No free crew"), Act::kNone, 0, 0);
+				m_menu.items.back().button.enabled = false;
+			}
+			break;
+		}
+		case BoardCard::kNeedPilot: {
+			if (!ship) return;
+			m_menu.title = Upper(ship->name) + T(": PILOT EINSETZEN", ": ASSIGN PILOT");
+			for (const auto& m : m_crew)
+				if (!m.dead && m.CanPilot()) {
+					add(m.name, Act::kPilot, m.id, ship->id);
+					if (const ShipInfo* on = Ship(m.ship)) m_menu.items.back().button.right = on->name;
+				}
+			if (m_menu.items.empty()) {
+				add(T("Niemand mit Steuerung", "Nobody with Piloting"), Act::kNone, 0, 0);
+				m_menu.items.back().button.enabled = false;
+			}
+			break;
+		}
+		default: return;
+		}
+		m_menu.open = true;
+	}
+
+	int App::BoardKey(int a_key)
+	{
+		if (m_skills) {
+			if (a_key == kBack || a_key == kEnter) {
+				m_skills = false;
+				m_host.Sound("move");
+				Redraw();
+			}
+			return 1;
+		}
+		if (m_menu.open) return MenuKey(a_key);
+		const auto cols = BoardColumns();
+		m_col = std::clamp(m_col, 0, int(cols.size()) - 1);
+		auto clampCard = [&]() {
+			const int n = int(cols[std::size_t(m_col)].cards.size());
+			m_card = n ? std::clamp(m_card, 0, n - 1) : 0;
+		};
+		switch (a_key) {
+		case kLeft:
+		case kRight: {
+			const int n = int(cols.size());
+			m_col = std::clamp(m_col + (a_key == kRight ? 1 : -1), 0, n - 1);
+			clampCard();
+			// the ship columns scroll; the crew column stays
+			int w = 0, h = 0;
+			m_host.CanvasSize(w, h);
+			const float ref = w > h ? std::min(float(h) * 1.07f, float(w) * 737.0f / 775.0f) : float(std::min(w, h));
+			const float s = ref / 737.0f, pad = ref * 0.05f, gap = 8 * s;
+			const float colW = std::max(150 * s, (float(w) - 2 * pad - gap * 2) / 2.5f);
+			const int   fit = std::max(1, int((float(w) - 2 * pad - colW - gap) / (colW + gap)));
+			if (m_col >= 1) {
+				if (m_col - 1 < m_first) m_first = m_col - 1;
+				if (m_col - 1 >= m_first + fit) m_first = m_col - fit;
+			}
+			break;
+		}
+		case kUp:
+		case kDown: {
+			const int n = int(cols[std::size_t(m_col)].cards.size());
+			if (!n) return 1;
+			m_card = (m_card + (a_key == kDown ? 1 : n - 1)) % n;
+			break;
+		}
+		case kEnter: {
+			const auto& col = cols[std::size_t(m_col)];
+			if (m_card < 0 || m_card >= int(col.cards.size())) return 1;
+			OpenCardMenu(col, col.cards[std::size_t(m_card)]);
+			if (!m_menu.open) {
+				m_host.Sound("back");
+				return 1;
+			}
+			break;
+		}
+		case kBack: m_view = View::kHome; break;
+		default: return 0;
+		}
+		m_host.Sound("move");
+		Redraw();
+		return 1;
+	}
+
+	// ---- options and the start page ----
+
+	int App::OptionsKey(int a_key)
+	{
+		constexpr int rows = 5;
+		switch (a_key) {
+		case kUp: m_optSel = (m_optSel + rows - 1) % rows; break;
+		case kDown: m_optSel = (m_optSel + 1) % rows; break;
+		case kLeft:
+		case kRight:
+		case kEnter:
+			switch (m_optSel) {
+			case 0: m_settings.language = (m_settings.language + (a_key == kLeft ? 2 : 1)) % 3; break;
+			case 1: m_settings.illegal = !m_settings.illegal; break;
+			case 2: m_settings.allLabels = !m_settings.allLabels; break;
+			case 3: m_settings.cargo = !m_settings.cargo; break;
+			default: m_settings.shieldWarn = !m_settings.shieldWarn;
+			}
+			SaveSettings();
+			break;
+		case kBack:
+			if (m_optionsFromPhone || !m_charLoaded) return 0;
+			m_view = View::kHome;
+			break;
+		default: return 0;
+		}
+		m_host.Sound("move");
+		Redraw();
+		return 1;
+	}
+
+	int App::HomeKey(int a_key)
+	{
+		int w = 0, h = 0;
+		m_host.CanvasSize(w, h);
+		const bool row = w > h;  // the tiles side by side (else stacked)
+		switch (a_key) {
+		case kLeft:
+		case kRight:
+			if (!row || m_optionsSel) return 1;
+			m_tile = std::clamp(m_tile + (a_key == kRight ? 1 : -1), 0, 2);
+			break;
+		case kUp:
+			if (m_optionsSel) m_optionsSel = false;
+			else if (!row && m_tile > 0) --m_tile;
+			else return 1;
+			break;
+		case kDown:
+			if (m_optionsSel) return 1;
+			if (!row && m_tile < 2) ++m_tile;
+			else m_optionsSel = true;
+			break;
+		case kEnter:
+			if (m_optionsSel) {
+				m_view = View::kOptions;
+				m_optSel = 0;
+				break;
+			}
+			if (m_tile == 0) {
+				if (!m_space.inSpace) {
+					m_host.Sound("back");
+					return 1;
+				}
+				m_view = View::kRadar;
+				m_mapSel = 0;
+				m_field = -1;
+				Refresh(false);
+			} else if (m_tile == 1) {
+				m_view = View::kFleet;
+				m_fleetField = -1;
+			} else {
+				m_view = View::kBoard;
+				m_skills = false;
+			}
+			m_menu.open = false;
+			break;
+		case kBack: return 0;  // the phone closes the app
+		default: return 0;
+		}
+		m_host.Sound("move");
+		Redraw();
+		return 1;
+	}
+
+	// ---- events ----
+
+	int App::OnEvent(const Event& ev)
+	{
+		switch (ev.type) {
+		case kOpen:
+			m_shown = true;
+			m_pageSet = false;
+			m_menu.open = false;
+			m_skills = false;
+			m_optionsFromPhone = ev.target == "settings";
+			if (!m_charLoaded && !LoadCharacter()) {
+				m_view = m_optionsFromPhone ? View::kOptions : View::kNoCharacter;
+				Show();
+				return 0;
+			}
+			m_view = m_optionsFromPhone ? View::kOptions : View::kHome;
+			Refresh(true);
+			m_host.SetTimer("tick", 1000, true);
+			m_host.SetTimer("anim", 100, true);  // the map moves with the ships; warnings blink
+			Show();
+			return 0;
+		case kClose:
+			m_shown = false;
+			m_menu.open = false;
+			m_host.SetTimer("tick", 0, false);
+			m_host.SetTimer("anim", 0, false);
+			return 0;
+		case kKeyEvent:
+			switch (m_view) {
+			case View::kHome: return HomeKey(ev.key);
+			case View::kRadar: return RadarKey(ev.key);
+			case View::kFleet: return FleetKey(ev.key);
+			case View::kBoard: return BoardKey(ev.key);
+			case View::kOptions: return OptionsKey(ev.key);
+			default: return 0;
+			}
+		case kTimer:
+			if (!m_shown || m_view == View::kNoCharacter) return 0;
+			if (ev.target == "tick") {
+				// ships and crew every few seconds (the crew lists take a moment), the map every tick
+				Refresh(++m_ticks % 5 == 0);
+				Redraw();
+			} else if (ev.target == "anim" && m_view == View::kRadar) {
+				++m_anim;
+				if (m_anim % 2 == 0) Refresh(false);  // positions five times a second
+				Redraw();
+			}
+			return 0;
+		case kDialog:
+			if (ev.value == 0 && m_pending) {
+				Config::Args a;
+				a.id = m_pending;
+				if (ev.target == "jump" && Run(Cmd::kJump, a)) {
+					m_host.Sound("ok");
+					m_field = m_fleetField = -1;
+				} else if (ev.target == "fire" && Run(Cmd::kFire, a)) {
+					m_host.Sound("ok");
+					m_menu.open = false;
+					Refresh(true);
+				}
+			}
+			m_pending = 0;
+			if (m_shown) Redraw();
+			return 0;
+		case kLanguage:
+			if (m_shown) Show();
+			return 0;
+		default: return 0;
+		}
+	}
+
+	void App::OnGameLoad()
+	{
+		// another save: maybe another character
+		m_charLoaded = false;
+		m_space = {};
+		m_ships.clear();
+		m_crew.clear();
+		m_distance.clear();
+		m_directive.clear();
+		m_menu.open = false;
+		m_skills = false;
+		m_mapSel = 0;
+		m_field = m_fleetField = -1;
+	}
+
+	// ---- drawing ----
+
+	void App::Show()
+	{
+		if (!m_pageSet) {
+			// the whole page is our picture; the phone sends us every key
+			m_host.SetPage("{ \"id\": \"fleet\", \"canvas\": \"mem:screen\", \"blocks\": [] }");
+			m_pageSet = true;
+		}
+		Redraw();
+	}
+
+	void App::DrawHome(std::function<Image()>& a_draw, int w, int h)
+	{
+		HomeScene s;
+		s.header = "FleetLink";
+		s.right = m_space.where;
+		s.combat = m_space.combat;
+		s.combatLabel = T("KAMPF", "COMBAT");
+		// the tactical map
+		{
+			Tile t;
+			t.title = T("Taktikkarte", "Tactical map");
+			t.preview = 0;
+			t.enabled = m_space.inSpace;
+			t.locked = T("Nur im Weltraum", "Only in space");
+			int enemies = 0, fleet = 0, neutral = 0, stations = 0, cargo = 0;
+			for (const auto& c : m_space.contacts) {
+				if (c.kind == Kind::kPlanet || c.side == Side::kPlayer) continue;
+				if (c.kind == Kind::kCargo) ++cargo;
+				else if (c.kind == Kind::kStation) ++stations;
+				else if (c.side == Side::kEnemy) ++enemies;
+				else if (c.side == Side::kFleet) ++fleet;
+				else ++neutral;
+			}
+			if (m_space.inSpace) {
+				t.count = std::to_string(enemies + fleet + neutral + stations + cargo) + T(" Kontakte", " contacts");
+				if (enemies) t.lines.push_back({ std::to_string(enemies) + T(" Feinde", " hostile"), "", Ink::kRed });
+				t.lines.push_back({ std::to_string(fleet) + T(" Begleitschiffe", " escorts"), "", Ink::kGreen });
+				if (neutral + stations) t.lines.push_back({ std::to_string(neutral + stations) + T(" Neutrale", " neutral"), "", Ink::kBlue });
+				if (cargo && t.lines.size() < 3) t.lines.push_back({ std::to_string(cargo) + T(" Fracht", " cargo"), "", Rgb{ 236, 236, 230 } });
+			}
+			s.tiles.push_back(t);
+		}
+		// the fleet: each ship's state
+		{
+			Tile t;
+			t.title = T("Flotte", "Fleet");
+			t.preview = 1;
+			int n = 0;
+			for (const auto* sh : FleetShips()) {
+				if (!sh->fleet) continue;
+				++n;
+				TileShip ts;
+				ts.name = sh->name;
+				ts.hull = sh->hull;
+				ts.shield = sh->shield;
+				ts.noPilot = !sh->home && !sh->pilot;
+				ts.warn = !sh->home && m_settings.shieldWarn && sh->shield >= 0 && sh->shield < 0.02f;
+				if (!sh->home) {
+					const Directive d = DirectiveOf(sh->id);
+					if (d != Directive::kUnknown) ts.directive = DirectiveName(d), ts.directiveColor = DirectiveColor(d);
+				}
+				t.ships.push_back(ts);
+			}
+			t.count = std::to_string(n) + T(n == 1 ? " Schiff" : " Schiffe", n == 1 ? " ship" : " ships");
+			if (!n) t.lines.push_back({ T("Kein Schiff gefunden", "No ship found"), "", Rgb{ 150, 158, 168 } });
+			s.tiles.push_back(t);
+		}
+		// the crew board
+		{
+			Tile t;
+			t.title = T("Crewboard", "Crew board");
+			t.preview = 2;
+			int all = 0, free = 0;
+			for (const auto& m : m_crew)
+				if (!m.dead) ++all, free += m.ship ? 0 : 1;
+			t.count = std::to_string(all) + " Crew";
+			t.lines.push_back({ std::to_string(free) + T(" ohne Schiff", " without a ship"), "", Rgb{ 236, 236, 230 } });
+			for (const auto* sh : FleetShips())
+				if (!sh->home && sh->fleet && !sh->pilot) t.lines.push_back({ sh->name + T(": kein Pilot", ": no pilot"), "", Ink::kYellow });
+			s.tiles.push_back(t);
+		}
+		s.sel = m_tile;
+		s.optionsLabel = T("Optionen", "Options");
+		s.optionsSel = m_optionsSel;
+		s.prompts = { { w > h ? kArrowsLR : kArrowsUD, T("Auswahl", "Select") }, { "Enter", T("Öffnen", "Open") },
+			{ T("Rücktaste", "Backspace"), T("Schließen", "Close") } };
+		a_draw = [s, w, h]() { return Fleet::DrawHome(s, w, h); };
+	}
+
+	void App::DrawMap(std::function<Image()>& a_draw, int w, int h)
+	{
+		const bool de = German();
+		RadarScene s;
+		s.header = "FleetLink";
+		s.right = m_space.where;
+		s.combat = m_space.combat;
+		s.combatLabel = T("KAMPF", "COMBAT");
+		s.legend = { { Glyph::kShip, T("Schiff", "Ship") }, { Glyph::kNone, "Station" }, { Glyph::kInventory, T("Fracht", "Cargo") } };
+		const bool ctrl = m_host.CtrlHeld();
+		s.allLabels = m_settings.allLabels || ctrl;
+		if (!s.allLabels) s.allNamesNote = T("Strg: alle Namen", "Ctrl: all names");
+		float far = 0;
+		for (const auto& c : m_space.contacts) {
+			MapContact k;
+			k.id = c.id;
+			k.name = c.name;
+			k.kind = c.kind;
+			k.side = c.side;
+			k.x = c.x, k.y = c.y, k.z = c.z;
+			k.target = c.target;
+			k.warn = m_settings.shieldWarn && c.side == Side::kFleet && c.shield >= 0 && c.shield < 0.02f;
+			s.contacts.push_back(k);
+			if (c.kind != Kind::kPlanet) far = std::max(far, c.Distance());
+		}
+		s.range = 12000;
+		for (const float r : { 1000.f, 1500.f, 2000.f, 3000.f, 5000.f, 8000.f, 12000.f })
+			if (far * 1.1f <= r) {
+				s.range = r;
+				break;
+			}
+		s.sel = m_mapSel;
+		s.blink = m_anim;
+		const auto escorts = Escorts();
+		s.ring = float(DistanceOf(escorts.empty() ? 0 : escorts.front()->id));
+		s.empty = m_space.inSpace ? T("Keine Kontakte in Reichweite", "No contacts in range") : T("Nicht im Weltraum", "Not in space");
+
+		// the panel for the selection
+		Panel& p = s.panel;
+		p.hullLabel = T("Hülle", "Hull");
+		p.shieldLabel = T("Schild", "Shield");
+		if (const Contact* c = Find(m_mapSel)) {
+			s.ring = c->side == Side::kFleet ? float(DistanceOf(c->id)) : s.ring;
+			p.show = true;
+			p.title = c->name;
+			p.titleColor = c->side == Side::kPlayer ? Rgb{ 236, 236, 230 } : SideColor(*c);
+			p.edge = c->side == Side::kEnemy ? Ink::kRedLine : c->side == Side::kFleet || c->side == Side::kPlayer ? Ink::kGreenLine : Ink::kBlueLine;
+			std::string what;
+			switch (c->kind) {
+			case Kind::kStation: what = "Station"; break;
+			case Kind::kCargo: what = T("Fracht", "Cargo"); break;
+			case Kind::kPlanet: what = T("Planet", "Planet"); break;
+			default:
+				what = c->side == Side::kPlayer ? T("Dein Schiff", "Your ship") : c->side == Side::kFleet ? T("Begleitschiff", "Escort")
+					: c->side == Side::kEnemy ? T("Feind", "Hostile") : T("Neutral", "Neutral");
+			}
+			p.sub = what;
+			if (c->side != Side::kPlayer && c->kind != Kind::kPlanet) p.sub += kDot + Meters(c->Distance(), de);
+			if (c->kind == Kind::kShip && c->side != Side::kPlayer && !c->pilot.empty()) p.sub += kDot + c->pilot;
+			if (c->kind == Kind::kShip || c->kind == Kind::kStation) {
+				p.hull = c->hull;
+				p.shield = c->shield;
+				if (c->shield >= 0 && c->shield < 0.02f) p.shieldText = T("ausgefallen", "down");
+			}
+			// who attacks it, and whom it attacks
+			std::vector<Line> by;
+			for (const auto& o : m_space.contacts)
+				if (o.target == c->id && o.id != c->id) by.push_back({ o.name, Meters(o.Distance(), de), SideColor(o) });
+			if (!by.empty()) p.sections.push_back({ T("ANGEGRIFFEN VON", "ATTACKED BY"), by });
+			if (const Contact* t = Find(c->target)) p.sections.push_back(
+					{ T("ZIEL", "TARGET"), { Line{ t->name, t->side == Side::kPlayer ? T("du", "you") : Meters(t->Distance(), de), SideColor(*t) } } });
+			if (c->kind == Kind::kCargo) {
+				std::vector<Line> items;
+				for (const auto& it : c->items) {
+					if (items.size() >= 5) break;
+					items.push_back({ it.name, it.count > 1 ? std::to_string(it.count) + "x" : "", Rgb{ 236, 236, 230 } });
+				}
+				if (c->items.size() > 5) items.push_back({ "+" + std::to_string(c->items.size() - 5) + T(" weitere", " more"), "", Rgb{ 150, 158, 168 } });
+				if (items.empty())
+					items.push_back({ m_settings.cargo ? T("Leer", "Empty") : T("Nicht gelesen (Optionen)", "Not read (options)"), "", Rgb{ 150, 158, 168 } });
+				p.sections.push_back({ T("INHALT", "CONTENTS"), items });
+				if (c->mass >= 0) {
+					char buf[32];
+					std::snprintf(buf, sizeof(buf), "%.1f kg", c->mass);
+					std::string kg = buf;
+					if (de) std::replace(kg.begin(), kg.end(), '.', ',');
+					p.facts.push_back({ T("Gewicht", "Mass"), kg });
+				}
+				if (c->value >= 0) p.facts.push_back({ T("Wert", "Value"), std::to_string(c->value) + " Cr" });
+			}
+			if (c->side == Side::kFleet) {
+				ShipInfo info;
+				if (const ShipInfo* si = Ship(c->id)) info = *si;
+				else info.id = c->id, info.name = c->name;
+				p.fields = ShipFields(info);
+				p.field = m_field;
+				if (m_field < 0) p.hint = T("Enter: Befehle für ", "Enter: orders for ") + c->name;
+			} else if (Attackable(*c))
+				p.hint = T("Enter: Angriffsbefehl", "Enter: attack order");
+			else if (Illegal(*c))
+				p.hint = T("Neutral: Sicherheitsprotokolle aktiv", "Neutral: safety protocols on");
+		}
+		s.menu = MenuScene();
+		const std::string back = T("Rücktaste", "Backspace");
+		if (m_menu.open) s.prompts = { { kArrowsUD, T("Auswahl", "Select") }, { "Enter", T("Befehlen", "Order") }, { back, T("Abbrechen", "Cancel") } };
+		else if (m_field >= 0)
+			s.prompts = { { kArrowsUD, T("Feld", "Field") }, { kArrowsLR, T("Ändern", "Change") }, { "Enter", T("Ausführen", "Run") }, { back, T("Karte", "Map") } };
+		else
+			s.prompts = { { kArrowsUD, T("Flotte", "Fleet") }, { kArrowsLR, T("Ziele", "Targets") }, { "Enter", T("Befehl", "Order") }, { back, T("Zurück", "Back") } };
+		a_draw = [s, w, h]() { return DrawRadar(s, w, h); };
+	}
+
+	void App::DrawShips(std::function<Image()>& a_draw, int w, int h)
+	{
+		const bool de = German();
+		FleetScene s;
+		s.header = T("Flotte", "Fleet");
+		const auto ships = FleetShips();
+		s.right = std::to_string(ships.size()) + T(ships.size() == 1 ? " Schiff" : " Schiffe", ships.size() == 1 ? " ship" : " ships");
+		s.empty = T("Kein Schiff gefunden. Fleet Link zeigt das Heimatschiff und Schiffe mit deiner Crew.",
+			"No ship found. Fleet Link shows the home ship and ships with your crew.");
+		auto crewCount = [this](const ShipInfo& sh) {
+			int n = 0;
+			for (const auto& m : m_crew)
+				if (!m.dead && m.ship == sh.id) ++n;
+			return std::to_string(n) + (sh.crewMax >= 0 ? "/" + std::to_string(sh.crewMax) : std::string());
+		};
+		m_fleetSel = ships.empty() ? 0 : std::clamp(m_fleetSel, 0, int(ships.size()) - 1);
+		for (const auto* sh : ships) {
+			ShipRow r;
+			r.name = sh->name;
+			r.home = sh->home;
+			r.dashed = !sh->fleet;
+			r.bar = sh->home ? Ink::kGreen : Ink::kGreenLine;
+			const CrewMember* pilot = Member(sh->pilot);
+			std::string       sub = "Crew " + crewCount(*sh);
+			if (!sh->home) sub = (pilot ? T("Pilot: ", "Pilot: ") + pilot->name : T("Kein Pilot", "No pilot")) + kDot + sub;
+			if (!sh->fleet) sub += kDot + (sh->where.empty() ? T("nicht in der Flotte", "not in the fleet") : sh->where);
+			else if (sh->distance >= 0) sub += kDot + Meters(sh->distance, de);
+			r.sub = sub;
+			if (!sh->home && sh->fleet && !sh->pilot) r.chip = T("KEIN PILOT", "NO PILOT"), r.chipColor = Ink::kYellow;
+			else if (!sh->home && sh->fleet && DirectiveOf(sh->id) != Directive::kUnknown) {
+				const Directive d = DirectiveOf(sh->id);
+				r.chip = d == Directive::kNoRetreat ? "NO RETREAT" : d == Directive::kHullBreach ? "HULL" : "SHIELDS";
+				r.chipColor = DirectiveColor(d);
+			}
+			s.rows.push_back(r);
+		}
+		s.sel = m_fleetSel;
+		s.action = m_fleetField >= 0 ? 0 : -1;  // the list's frame only while the list has the focus
+		if (!ships.empty()) {
+			const ShipInfo& sh = *ships[std::size_t(m_fleetSel)];
+			Panel&          p = s.panel;
+			p.show = true;
+			p.hullLabel = T("Hülle", "Hull");
+			p.shieldLabel = T("Schild", "Shield");
+			p.title = sh.name;
+			p.edge = sh.fleet ? Ink::kGreenLine : Ink::kGrey;
+			p.sub = sh.home ? T("Heimatschiff", "Home ship") : sh.fleet ? T("Begleitschiff", "Escort") : T("Nicht in der Flotte", "Not in the fleet");
+			if (!sh.where.empty()) p.sub += kDot + sh.where;
+			p.hull = sh.hull;
+			p.shield = sh.shield;
+			if (sh.shield >= 0 && sh.shield < 0.02f) p.shieldText = T("ausgefallen", "down");
+			if (!sh.home) {
+				const CrewMember* pilot = Member(sh.pilot);
+				p.facts.push_back({ "Pilot", pilot ? pilot->name : T("fehlt", "missing") });
+			}
+			p.facts.push_back({ "Crew", crewCount(sh) });
+			p.fields = ShipFields(sh);
+			p.field = m_fleetField;
+			if (m_fleetField < 0) p.hint = T("Enter: Befehle", "Enter: orders");
+		}
+		const std::string back = T("Rücktaste", "Backspace");
+		if (m_fleetField >= 0)
+			s.prompts = { { kArrowsUD, T("Feld", "Field") }, { kArrowsLR, T("Ändern", "Change") }, { "Enter", T("Ausführen", "Run") }, { back, T("Liste", "List") } };
+		else
+			s.prompts = { { kArrowsUD, T("Schiff", "Ship") }, { "Enter", T("Befehle", "Orders") }, { back, T("Zurück", "Back") } };
+		a_draw = [s, w, h]() { return DrawFleet(s, w, h); };
+	}
+
+	void App::DrawCrew(std::function<Image()>& a_draw, int w, int h)
+	{
+		BoardScene s;
+		s.header = "Crewboard";
+		const auto cols = BoardColumns();
+		int        all = 0;
+		for (const auto& m : m_crew) all += m.dead ? 0 : 1;
+		s.right = std::to_string(all) + " Crew";
+		m_col = std::clamp(m_col, 0, int(cols.size()) - 1);
+		for (std::size_t ci = 0; ci < cols.size(); ++ci) {
+			const BoardColumn& bc = cols[ci];
+			const ShipInfo*    ship = bc.ship ? Ship(bc.ship) : nullptr;
+			Column             col;
+			col.crew = !bc.ship;
+			col.title = ship ? ship->name : "Crew";
+			col.top = !ship ? Ink::kYellow : ship->home ? Ink::kGreen : ship->fleet ? Ink::kBlueLine : Ink::kGrey;
+			int n = 0;
+			// the roles on board: weapons, shields, engineering
+			bool has[kRoleCount] = {};
+			for (const auto& c : bc.cards)
+				if (c.kind == BoardCard::kCrew)
+					if (const CrewMember* m = Member(c.id)) {
+						++n;
+						for (const auto& sk : m->skills) has[int(sk.role)] = true;
+					}
+			col.count = std::to_string(n) + (ship && ship->crewMax >= 0 ? "/" + std::to_string(ship->crewMax) : std::string());
+			if (ship)
+				for (const Role r : { Role::kWeapons, Role::kShields, Role::kTech })
+					col.chips.push_back({ RoleName(r, true), has[int(r)] ? Ink::kGreen : Rgb{ 74, 82, 94 } });
+			int group = -2;
+			for (const auto& c : bc.cards) {
+				Card cd;
+				int  g = -1;
+				switch (c.kind) {
+				case BoardCard::kCrew: {
+					const CrewMember* m = Member(c.id);
+					if (!m) continue;
+					cd.name = m->name;
+					cd.pilot = ship && ship->pilot == m->id;
+					cd.sub = SkillLine(*m, cd.pilot);
+					g = cd.pilot ? -1 : int(m->MainRole());
+					break;
+				}
+				case BoardCard::kNeedPilot:
+					cd.need = true;
+					cd.name = T("Pilot fehlt", "Pilot missing");
+					break;
+				case BoardCard::kAdd: {
+					cd.add = true;
+					const int free = ship && ship->crewMax >= 0 ? ship->crewMax - n : -1;
+					cd.name = free > 0 ? "+ " + std::to_string(free) + T(" frei", " free") : T("+ Crew", "+ Crew");
+					break;
+				}
+				default:
+					cd.full = true;
+					cd.name = T("Voll besetzt", "Full");
+				}
+				if (g != group || col.groups.empty()) {
+					col.groups.push_back({ g >= 0 ? RoleName(Role(g)) : std::string(), {} });
+					group = g;
+				}
+				col.groups.back().second.push_back(cd);
+			}
+			if (col.groups.empty() && col.crew) col.groups.push_back({ T("NIEMAND OHNE SCHIFF", "NOBODY WITHOUT A SHIP"), {} });
+			s.columns.push_back(col);
+		}
+		s.first = m_first;
+		s.col = m_col;
+		s.card = m_card;
+		s.menu = MenuScene();
+		if (m_skills) {
+			if (const CrewMember* m = Member(m_skillsId)) {
+				s.skills.open = true;
+				s.skills.title = Upper(T("Fähigkeiten: ", "Skills: ") + m->name);
+				std::vector<const Skill*> list;
+				for (const auto& sk : m->skills) list.push_back(&sk);
+				std::stable_sort(list.begin(), list.end(), [](const Skill* a, const Skill* b) {
+					bool sa = false, sb = false;
+					RoleOf(a->name, &sa);
+					RoleOf(b->name, &sb);
+					return sa != sb ? sa : a->rank > b->rank;
+				});
+				for (const auto* sk : list) {
+					if (s.skills.rows.size() >= 6) break;
+					s.skills.rows.push_back({ sk->name, sk->rank });
+				}
+				s.skills.note = T("Dieselbe Fähigkeit bei mehreren Crewmitgliedern eines Schiffs zählt nur einmal.",
+					"The same skill on several crew members of one ship counts only once.");
+			}
+		}
+		const std::string back = T("Rücktaste", "Backspace");
+		if (m_skills) s.prompts = { { back, T("Schließen", "Close") } };
+		else if (m_menu.open) s.prompts = { { kArrowsUD, T("Auswahl", "Select") }, { "Enter", "OK" }, { back, T("Abbrechen", "Cancel") } };
+		else
+			s.prompts = { { kArrowsLR, T("Spalte", "Column") }, { kArrowsUD, "Crew" }, { "Enter", T("Optionen", "Options") }, { back, T("Zurück", "Back") } };
+		a_draw = [s, w, h]() { return DrawBoard(s, w, h); };
+	}
+
+	void App::DrawSettings(std::function<Image()>& a_draw, int w, int h)
+	{
+		OptionsScene s;
+		s.header = T("Optionen", "Options");
+		s.right = "FleetLink";
+		const std::string on = T("An", "On"), off = T("Aus", "Off");
+		auto              toggle = [&](const std::string& l, const std::string& d, bool v) {
+            OptionRow r;
+            r.label = l, r.desc = d, r.toggle = v ? 1 : 0, r.value = v ? on : off;
+            return r;
+		};
+		OptionRow lang;
+		lang.label = T("Sprache", "Language");
+		lang.desc = T("Automatisch folgt der Sprache des Spiels.", "Automatic follows the game's language.");
+		lang.value = m_settings.language == 1 ? "Deutsch" : m_settings.language == 2 ? "English" : T("Automatisch", "Automatic");
+		s.rows.push_back(lang);
+		OptionRow safety = toggle(T("Sicherheitsprotokolle deaktivieren", "Disable safety protocols"),
+			T("Erlaubt illegale Angriffsbefehle auf neutrale Ziele und Stationen.", "Allows illegal attack orders on neutral targets and stations."),
+			m_settings.illegal);
+		safety.warn = true;
+		safety.danger = true;
+		s.rows.push_back(safety);
+		s.rows.push_back(toggle(T("Alle Namen auf der Karte", "All names on the map"),
+			T("Sonst nur der Name der Auswahl (am PC: Strg gedrückt halten).", "Else only the selection's name (on the PC: hold Ctrl)."), m_settings.allLabels));
+		s.rows.push_back(toggle(T("Frachtinhalt anzeigen", "Show cargo contents"), T("Liest, was treibende Fracht enthält.", "Reads what drifting cargo holds."),
+			m_settings.cargo));
+		s.rows.push_back(toggle(T("Schildwarnung", "Shield warning"),
+			T("Blinkendes Warndreieck, wenn die Schilde eines Begleitschiffs ausfallen.", "A blinking triangle when an escort's shields are down."),
+			m_settings.shieldWarn));
+		s.sel = m_optSel;
+		s.promptsLeft = std::string("Fleet Link ") + kVersion;
+		s.prompts = { { kArrowsUD, T("Auswahl", "Select") }, { kArrowsLR, T("Ändern", "Change") },
+			{ T("Rücktaste", "Backspace"), T("Zurück", "Back") } };
+		a_draw = [s, w, h]() { return DrawOptions(s, w, h); };
+	}
+
+	void App::Redraw()
+	{
+		if (!m_shown) return;
+		int w = 0, h = 0;
+		m_host.CanvasSize(w, h);
+		w = std::clamp(w, 64, 2048);
+		h = std::clamp(h, 64, 2048);
+		std::function<Image()> draw;
+		switch (m_view) {
+		case View::kNoCharacter: {
+			MessageScene s;
+			s.header = "FleetLink";
+			s.title = T("Kein Charakter geladen", "No character loaded");
+			s.text = T("Lade einen Spielstand, dann zeigt Fleet Link deine Flotte.", "Load a save and Fleet Link shows your fleet.");
+			s.prompts = { { T("Rücktaste", "Backspace"), T("Zurück", "Back") } };
+			draw = [s, w, h]() { return DrawMessage(s, w, h); };
+			break;
+		}
+		case View::kHome: DrawHome(draw, w, h); break;
+		case View::kRadar: DrawMap(draw, w, h); break;
+		case View::kFleet: DrawShips(draw, w, h); break;
+		case View::kBoard: DrawCrew(draw, w, h); break;
+		case View::kOptions: DrawSettings(draw, w, h); break;
+		}
+		if (!draw) return;
+
+		// drawn on the worker; a newer scene replaces one that has not started yet
+		{
+			std::lock_guard lk(m_drawLock);
+			m_nextDraw = std::move(draw);
+			if (m_drawQueued) return;
+			m_drawQueued = true;
+		}
+		m_host.Post([this]() -> std::function<void()> {
+			while (true) {
+				std::function<Image()> f;
+				{
+					std::lock_guard lk(m_drawLock);
+					f = std::move(m_nextDraw);
+					m_nextDraw = nullptr;
+					if (!f) {
+						m_drawQueued = false;
+						return nullptr;
+					}
+				}
+				const Image img = f();
+				m_host.SetImage("screen", &img);
+			}
+		});
+	}
+}
