@@ -105,7 +105,10 @@ namespace Fleet
 		float                                                   hull = -2, shield = -2;  // -2: no bar, -1 unknown
 		std::string                                             shieldText;  // instead of the shield bar ("ausgefallen")
 		std::string                                             hullLabel = "Hull", shieldLabel = "Shield";
-		Image                                                   photo;  // the ship's picture under its name (empty: none)
+		Image                                                   photo;  // the ship's picture under its name
+		bool                                                    photoSlot = false;   // the picture's place is shown (selectable)
+		bool                                                    photoFocus = false;  // it has the focus
+		std::string                                             photoEmpty;          // shown when there is no picture
 		std::vector<std::pair<std::string, std::vector<Line>>> sections;    // ANGEGRIFFEN VON, ZIEL, INHALT
 		std::vector<std::pair<std::string, std::string>>        facts;       // label, value (Gewicht, Wert)
 		std::vector<Field>                                      fields;
@@ -140,12 +143,19 @@ namespace Fleet
 		bool        home = false, dashed = false;
 	};
 
-	// choosing a ship's picture from the phone's photos: one at a time, left / right
+	// choosing a ship's picture from the phone's photos: an album of thumbnails, then one large (left / right)
 	struct PhotoPicker
 	{
-		bool        open = false;
-		std::string title, counter, empty;  // empty: shown instead of a picture ("no picture", "loading")
-		Image       photo;
+		bool        open = false, large = false;
+		std::string title, counter, empty;  // empty: shown instead of the large picture ("loading", "no photos yet")
+		Image       photo;                  // the large one
+		struct Thumb
+		{
+			Image       image;
+			std::string label;  // instead of a picture ("No picture", "...")
+		};
+		std::vector<Thumb> thumbs;  // the visible ones, from the first shown row
+		int                cols = 4, rows = 3, sel = -1;  // sel: index into thumbs
 	};
 
 	struct FleetScene

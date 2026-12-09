@@ -362,10 +362,7 @@ namespace
 		Key(app, kDown);
 		Key(app, kEnter);
 		Save(h, a_tag + "fleet_orders");
-		// no GRV jump here (the map has it): the last field chooses the ship's picture from the phone's photos
-		Key(app, kDown);
-		Key(app, kDown);
-		Key(app, kDown);
+		// no GRV jump here (the map has it); the ship's picture comes first: Enter opens the album of the phone's photos
 		h.dialogTag.clear();
 		Key(app, kEnter);
 		CHECK(h.dialogTag.empty());
@@ -375,9 +372,11 @@ namespace
 		const std::string shot1 = shots + "/Photo_0001.png", shot2 = shots + "/Photo_0002.png";
 		Shot(shot1, 0), Shot(shot2, 1);
 		app.OnEvent({ kFetch, "photos", 0, 1, nlohmann::json{ { "photos", { { { "path", shot2 }, { "taken", "today" } }, { { "path", shot1 } } } } }.dump() });
-		Save(h, a_tag + "fleet_picker");
+		Save(h, a_tag + "fleet_album");
 		Key(app, kRight);
-		Key(app, kEnter);
+		Key(app, kEnter);  // large
+		Save(h, a_tag + "fleet_large");
+		Key(app, kEnter);  // take it
 		CHECK(h.store[kCharacter]["fleet"].find("Photo_0001.png") != std::string::npos);
 		Key(app, kBack);
 		Save(h, a_tag + "fleet_picture");

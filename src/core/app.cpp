@@ -571,17 +571,19 @@ namespace Fleet
 		return out;
 	}
 
-	// 0 distance, 1 directive, 2 inventory, 3 GRV jump (the map only), 4 picture (the fleet page only)
+	// 0 distance, 1 directive, 2 inventory, 3 GRV jump (the map only), 5 the picture (the fleet page only: first,
+	// above the bars, not a field of its own)
 	std::vector<int> App::FieldKinds(const ShipInfo& a_ship, bool a_map) const
 	{
 		if (a_map) return a_ship.home ? std::vector<int>{ 2 } : std::vector<int>{ 0, 1, 2, 3 };
-		return a_ship.home ? std::vector<int>{ 2, 4 } : std::vector<int>{ 0, 1, 2, 4 };
+		return a_ship.home ? std::vector<int>{ 5, 2 } : std::vector<int>{ 5, 0, 1, 2 };
 	}
 
 	std::vector<Field> App::ShipFields(const ShipInfo& a_ship, bool a_map) const
 	{
 		std::vector<Field> out;
 		for (const int k : FieldKinds(a_ship, a_map)) {
+			if (k == 5) continue;
 			Field f;
 			switch (k) {
 			case 0:
@@ -597,10 +599,6 @@ namespace Fleet
 			}
 			case 2:
 				f.value = T("Inventar", "Inventory");
-				f.button = true;
-				break;
-			case 4:
-				f.value = m_picture.count(a_ship.id) ? T("Bild ändern", "Change picture") : T("Bild wählen", "Choose picture");
 				f.button = true;
 				break;
 			default:
@@ -651,7 +649,7 @@ namespace Fleet
 			if (Run(Cmd::kInventory, a)) m_host.Sound("ok");
 			return 1;
 		}
-		if (a_key == kEnter && kind == 4) {
+		if (a_key == kEnter && kind == 5) {
 			OpenPicker(a_ship);
 			return 1;
 		}
@@ -680,24 +678,27 @@ namespace Fleet
 				   (m_photos.empty() ? " answer: " + a_json.substr(0, 300) : std::string()));
 	}
 
-	const Image* App::Picture(const std::string& a_path)
+	const Image* App::Picture(const std::string& a_path, bool a_thumb)
 	{
-		if (const auto it = m_images.find(a_path); it != m_images.end()) return it->second.Empty() ? nullptr : &it->second;
-		if (m_loading.count(a_path)) return nullptr;
+		auto&             cache = a_thumb ? m_thumbs : m_images;
+		const std::string key = (a_thumb ? "t:" : "p:") + a_path;
+		if (const auto it = cache.find(a_path); it != cache.end()) return it->second.Empty() ? nullptr : &it->second;
+		if (m_loading.count(key)) return nullptr;
 		// read and scale on the worker (a screenshot takes a moment), then show it
-		m_loading.insert(a_path);
-		m_host.Post([this, a_path]() -> std::function<void()> {
+		m_loading.insert(key);
+		const int w = a_thumb ? 320 : 960, h = a_thumb ? 180 : 540;
+		m_host.Post([this, a_path, a_thumb, key, w, h]() -> std::function<void()> {
 			Image img;
-			if (const auto bytes = ReadFile(PathFromUtf8(a_path), 64u << 20); !bytes || !DecodeFit(*bytes, 960, 540, img)) img = {};
-			return [this, a_path, img]() {
-				m_images[a_path] = img;
-				m_loading.erase(a_path);
+			if (const auto bytes = ReadFile(PathFromUtf8(a_path), 64u << 20); !bytes || !DecodeFit(*bytes, w, h, img)) img = {};
+			return [this, a_path, a_thumb, key, img]() {
+				(a_thumb ? m_thumbs : m_images)[a_path] = img;
+				m_loading.erase(key);
 				if (img.Empty()) m_host.Log("picture cannot be read: " + a_path);
 				Redraw();
 			};
 		});
 		// a host that runs jobs at once (the tests) has it already
-		if (const auto it = m_images.find(a_path); it != m_images.end()) return it->second.Empty() ? nullptr : &it->second;
+		if (const auto it = cache.find(a_path); it != cache.end()) return it->second.Empty() ? nullptr : &it->second;
 		return nullptr;
 	}
 
@@ -705,6 +706,7 @@ namespace Fleet
 	{
 		m_host.Fetch("photos", "photos");  // the newest list (answers as kFetch)
 		m_pick = true;
+		m_pickLarge = false;
 		m_pickShip = a_ship.id;
 		m_pickSel = 0;
 		if (const auto it = m_picture.find(a_ship.id); it != m_picture.end()) {
@@ -717,15 +719,45 @@ namespace Fleet
 
 	int App::PickerKey(int a_key)
 	{
-		const int n = int(m_photos.size()) + 1;  // the last: no picture
+		const int photos = int(m_photos.size());
+		if (m_pickLarge) {
+			// one picture large: left / right through the photos, Enter takes it, Back to the album
+			switch (a_key) {
+			case kLeft:
+			case kRight:
+				if (photos) m_pickSel = (m_pickSel + (a_key == kRight ? 1 : photos - 1)) % photos;
+				break;
+			case kEnter:
+				if (m_pickSel < photos) m_picture[m_pickShip] = m_photos[std::size_t(m_pickSel)];
+				SaveCharacter();
+				m_pick = m_pickLarge = false;
+				m_host.Sound("ok");
+				Redraw();
+				return 1;
+			case kBack: m_pickLarge = false; break;
+			case kUp:
+			case kDown: return 1;
+			default: return 0;
+			}
+			m_host.Sound("move");
+			Redraw();
+			return 1;
+		}
+		// the album: the photos, then "no picture"
+		const int n = photos + 1, cols = 4;
 		switch (a_key) {
-		case kLeft:
-		case kUp: m_pickSel = (m_pickSel + n - 1) % n; break;
-		case kRight:
-		case kDown: m_pickSel = (m_pickSel + 1) % n; break;
+		case kLeft: m_pickSel = std::max(0, m_pickSel - 1); break;
+		case kRight: m_pickSel = std::min(n - 1, m_pickSel + 1); break;
+		case kUp:
+			if (m_pickSel >= cols) m_pickSel -= cols;
+			break;
+		case kDown: m_pickSel = std::min(n - 1, m_pickSel + cols); break;
 		case kEnter:
-			if (m_pickSel < int(m_photos.size())) m_picture[m_pickShip] = m_photos[std::size_t(m_pickSel)];
-			else m_picture.erase(m_pickShip);
+			if (m_pickSel < photos) {
+				m_pickLarge = true;
+				break;
+			}
+			m_picture.erase(m_pickShip);
 			SaveCharacter();
 			m_pick = false;
 			m_host.Sound("ok");
@@ -1417,29 +1449,51 @@ namespace Fleet
 			}
 			p.facts.push_back({ "Crew", crewCount(sh) });
 			p.fields = ShipFields(sh, false);
-			if (const auto it = m_picture.find(sh.id); it != m_picture.end())
+			p.photoSlot = true;
+			p.photoFocus = m_fleetField == 0 && !m_pick;
+			p.photoEmpty = T("+ Bild wählen", "+ Choose picture");
+			if (const auto it = m_picture.find(sh.id); it != m_picture.end()) {
 				if (const Image* img = Picture(it->second)) p.photo = *img;
-			p.field = m_fleetField;
-			if (m_fleetField < 0) p.hint = T("Enter: Befehle", "Enter: orders");
+				else p.photoEmpty = T("Bild fehlt", "Picture missing");
+			}
+			p.field = m_fleetField > 0 ? m_fleetField - 1 : -1;  // the picture comes first
 		}
 		if (m_pick) {
 			PhotoPicker& pk = s.picker;
 			pk.open = true;
+			pk.large = m_pickLarge;
 			const ShipInfo* sh = Ship(m_pickShip);
 			pk.title = Upper(T("Bild für ", "Picture for ") + (sh ? sh->name : std::string("?")));
 			const int n = int(m_photos.size());
-			pk.counter = m_pickSel < n ? std::to_string(m_pickSel + 1) + " / " + std::to_string(n) : T("Kein Bild", "No picture");
-			if (m_pickSel < n) {
-				if (const Image* img = Picture(m_photos[std::size_t(m_pickSel)])) pk.photo = *img;
-				else pk.empty = m_images.count(m_photos[std::size_t(m_pickSel)]) ? T("Bild nicht lesbar", "Cannot read the picture") : T("Lädt ...", "Loading ...");
-			} else
-				pk.empty = n ? T("Kein Bild verwenden", "Use no picture")
-							 : T("Noch keine Fotos. Nimm mit der Kamera des Handys eins auf.", "No photos yet. Take one with the phone's camera.");
+			pk.counter = m_pickSel < n ? std::to_string(m_pickSel + 1) + " / " + std::to_string(n) : std::to_string(n) + T(" Fotos", " photos");
+			if (m_pickLarge && m_pickSel < n) {
+				const std::string& path = m_photos[std::size_t(m_pickSel)];
+				if (const Image* img = Picture(path)) pk.photo = *img;
+				else pk.empty = m_images.count(path) ? T("Bild nicht lesbar", "Cannot read the picture") : T("Lädt ...", "Loading ...");
+			} else {
+				// the rows around the selection; the last tile takes the picture away
+				const int first = std::max(0, m_pickSel / pk.cols - (pk.rows - 1)) * pk.cols;
+				for (int i = first; i <= n && i < first + pk.cols * pk.rows; ++i) {
+					PhotoPicker::Thumb t;
+					if (i < n) {
+						if (const Image* img = Picture(m_photos[std::size_t(i)], true)) t.image = *img;
+						else t.label = "...";
+					} else
+						t.label = T("Kein Bild", "No picture");
+					pk.thumbs.push_back(std::move(t));
+				}
+				pk.sel = m_pickSel - first;
+				if (!n) pk.thumbs.clear(), pk.empty = T("Noch keine Fotos. Nimm mit der Kamera des Handys eins auf.", "No photos yet. Take one with the phone's camera.");
+			}
 		}
 		const std::string back = T("Rücktaste", "Backspace");
-		if (m_pick)
-			s.prompts = { { kArrowsLR, T("Blättern", "Browse") }, { "Enter", T("Übernehmen", "Use") }, { back, T("Abbrechen", "Cancel") } };
-		else if (m_fleetField >= 0)
+		if (m_pick && m_pickLarge)
+			s.prompts = { { kArrowsLR, T("Blättern", "Browse") }, { "Enter", T("Übernehmen", "Use") }, { back, T("Album", "Album") } };
+		else if (m_pick)
+			s.prompts = { { kArrowsLR, T("Auswahl", "Select") }, { "Enter", T("Öffnen", "Open") }, { back, T("Abbrechen", "Cancel") } };
+		else if (m_fleetField == 0)
+			s.prompts = { { kArrowsUD, T("Feld", "Field") }, { "Enter", T("Bild wählen", "Choose picture") }, { back, T("Liste", "List") } };
+		else if (m_fleetField > 0)
 			s.prompts = { { kArrowsUD, T("Feld", "Field") }, { kArrowsLR, T("Ändern", "Change") }, { "Enter", T("Ausführen", "Run") }, { back, T("Liste", "List") } };
 		else
 			s.prompts = { { kArrowsUD, T("Schiff", "Ship") }, { "Enter", T("Befehle", "Orders") }, { back, T("Zurück", "Back") } };

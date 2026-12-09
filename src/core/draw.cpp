@@ -370,11 +370,18 @@ namespace Fleet
 				c.Text(ix, cy, c.Fit(p.sub, 13.5f * s, iw), 13.5f * s, kDim);
 				cy += int(24 * s);
 			}
-			if (!p.photo.Empty()) {
-				const int ph = std::min(int(70 * s), iw / 2);
-				c.Cover(p.photo, ix, cy, iw, ph);
-				c.Frame(ix, cy, iw, ph, 1, kButtonLine);
-				cy += ph + int(10 * s);
+			if (p.photoSlot) {
+				const int ph = std::min(int(112 * s), iw * 9 / 16);
+				if (!p.photo.Empty()) {
+					c.Cover(p.photo, ix, cy, iw, ph);
+					c.Frame(ix, cy, iw, ph, 1, kButtonLine);
+				} else {
+					for (int xx = ix; xx < ix + iw; xx += 6) c.Fill(xx, cy, 3, 1, kGrey), c.Fill(xx, cy + ph - 1, 3, 1, kGrey);
+					for (int yy = cy; yy < cy + ph; yy += 6) c.Fill(ix, yy, 1, 3, kGrey), c.Fill(ix + iw - 1, yy, 1, 3, kGrey);
+					c.TextCentered(ix + iw / 2, cy + ph / 2 - int(9 * s), c.Fit(p.photoEmpty, 14.0f * s, iw - 10), 14.0f * s, kDim);
+				}
+				if (p.photoFocus) c.Frame(ix - 3, cy - 3, iw + 6, ph + 6, std::max(2, int(2.5f * s)), kInk);
+				cy += ph + int(12 * s);
 			}
 			const int lw = int(92 * s);
 			auto      bar = [&](const std::string& a_label, float v, Rgb col, const std::string& a_text) {
@@ -785,19 +792,39 @@ namespace Fleet
 			const int cw = c.TextWidth(v.picker.counter, 13.0f * s);
 			c.Text(bx + pad, by + int(11 * s), c.Fit(v.picker.title, 12.0f * s, bw - 3 * pad - cw), 12.0f * s, kDim);
 			c.Text(bx + bw - pad - cw, by + int(10 * s), v.picker.counter, 13.0f * s, kInk);
-			// the picture as large as the box allows, in the panel's shape (wide)
 			const int ix = bx + pad, iy = by + int(36 * s), iw = bw - 2 * pad, ih = bh - int(36 * s) - pad;
-			const int arrowW = int(22 * s);
-			if (!v.picker.photo.Empty()) {
-				const float k = std::min(float(iw - 2 * arrowW) / float(v.picker.photo.w), float(ih) / float(v.picker.photo.h));
-				const int   pw = std::max(1, int(float(v.picker.photo.w) * k)), ph = std::max(1, int(float(v.picker.photo.h) * k));
-				c.Cover(v.picker.photo, ix + (iw - pw) / 2, iy + (ih - ph) / 2, pw, ph);
+			if (v.picker.large) {
+				// one picture as large as the box allows, arrows at the sides
+				const int arrowW = int(22 * s);
+				if (!v.picker.photo.Empty()) {
+					const float k = std::min(float(iw - 2 * arrowW) / float(v.picker.photo.w), float(ih) / float(v.picker.photo.h));
+					const int   pw = std::max(1, int(float(v.picker.photo.w) * k)), ph = std::max(1, int(float(v.picker.photo.h) * k));
+					c.Cover(v.picker.photo, ix + (iw - pw) / 2, iy + (ih - ph) / 2, pw, ph);
+				} else {
+					c.Frame(ix + arrowW, iy, iw - 2 * arrowW, ih, 1, kButtonLine);
+					c.TextCentered(ix + iw / 2, iy + ih / 2 - int(9 * s), c.Fit(v.picker.empty, 15.0f * s, iw - 2 * arrowW - 10), 15.0f * s, kDim);
+				}
+				c.Text(ix, iy + ih / 2 - int(12 * s), "<", 22.0f * s, kInk);
+				c.Text(ix + iw - c.TextWidth(">", 22.0f * s), iy + ih / 2 - int(12 * s), ">", 22.0f * s, kInk);
 			} else {
-				c.Frame(ix + arrowW, iy, iw - 2 * arrowW, ih, 1, kButtonLine);
-				c.TextCentered(ix + iw / 2, iy + ih / 2 - int(9 * s), c.Fit(v.picker.empty, 15.0f * s, iw - 2 * arrowW - 10), 15.0f * s, kDim);
+				// the album: thumbnails in a grid
+				const int cols = std::max(1, v.picker.cols), rows = std::max(1, v.picker.rows), gap = int(8 * s);
+				int       tw = (iw - gap * (cols - 1)) / cols, th = tw * 9 / 16;
+				if (th * rows + gap * (rows - 1) > ih) th = (ih - gap * (rows - 1)) / rows, tw = th * 16 / 9;
+				const int gx = ix + (iw - (tw * cols + gap * (cols - 1))) / 2;
+				if (v.picker.thumbs.empty()) c.TextCentered(ix + iw / 2, iy + ih / 2 - int(9 * s), c.Fit(v.picker.empty, 15.0f * s, iw), 15.0f * s, kDim);
+				for (int k = 0; k < int(v.picker.thumbs.size()) && k < cols * rows; ++k) {
+					const auto& t = v.picker.thumbs[std::size_t(k)];
+					const int   x = gx + (k % cols) * (tw + gap), y = iy + (k / cols) * (th + gap);
+					c.Fill(x, y, tw, th, Rgb{ 14, 19, 27 });
+					if (!t.image.Empty()) c.Cover(t.image, x, y, tw, th);
+					else {
+						c.Frame(x, y, tw, th, 1, kButtonLine);
+						c.TextCentered(x + tw / 2, y + th / 2 - int(7 * s), c.Fit(t.label, 12.0f * s, tw - 6), 12.0f * s, kDim);
+					}
+					if (k == v.picker.sel) c.Frame(x - 3, y - 3, tw + 6, th + 6, std::max(2, int(2.5f * s)), kInk);
+				}
 			}
-			c.Text(ix, iy + ih / 2 - int(12 * s), "<", 22.0f * s, kInk);
-			c.Text(ix + iw - c.TextWidth(">", 22.0f * s), iy + ih / 2 - int(12 * s), ">", 22.0f * s, kInk);
 		}
 		DrawPrompts(c, g, v.prompts);
 		return c.Take();

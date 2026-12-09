@@ -147,7 +147,7 @@ namespace Fleet
 
 		// ship pictures from the phone's photos (paths, per character)
 		void         ParsePhotos(const std::string& a_json);
-		const Image* Picture(const std::string& a_path);  // nullptr while it loads (or when it cannot be read)
+		const Image* Picture(const std::string& a_path, bool a_thumb = false);  // nullptr while it loads (or unreadable)
 		void         OpenPicker(const ShipInfo& a_ship);
 		int          PickerKey(int a_key);
 
@@ -202,7 +202,8 @@ namespace Fleet
 		std::vector<std::string>        m_photos;  // the phone's photos, newest first
 		std::map<std::string, Image>    m_images;  // decoded pictures (empty: unreadable)
 		std::set<std::string>           m_loading;
-		bool                            m_pick = false;
+		std::map<std::string, Image>    m_thumbs;
+		bool                            m_pick = false, m_pickLarge = false;  // the album, one picture large
 		int                             m_pickSel = 0;  // m_photos.size(): no picture
 		uint32_t                        m_pickShip = 0;
 
