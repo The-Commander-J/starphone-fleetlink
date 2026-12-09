@@ -424,9 +424,21 @@ namespace Fleet
 					cy += int(22 * s);
 				}
 			}
-			for (const auto& [label, value] : p.facts) {
+			for (std::size_t fi = 0; fi < p.facts.size(); ++fi) {
+				const auto& [label, value] = p.facts[fi];
 				c.Text(ix, cy + int(4 * s), label, 14.0f * s, kDim);
-				c.Text(ix + lw, cy + int(4 * s), c.Fit(value, 15.0f * s, iw - lw), 15.0f * s, kInk);
+				int vw = c.Text(ix + lw, cy + int(4 * s), c.Fit(value, 15.0f * s, iw - lw), 15.0f * s, kInk);
+				if (fi + 1 == p.facts.size() && !p.chips.empty()) {
+					// the roles on board, as on the crew board
+					int       x = ix + lw + vw + int(12 * s);
+					const int chw = int(34 * s), chh = int(16 * s);
+					for (const auto& [t, col] : p.chips) {
+						if (x + chw > ix + iw) break;
+						c.Fill(x, cy + int(5 * s), chw, chh, col);
+						c.TextCentered(x + chw / 2, cy + int(7 * s), t, 10.0f * s, Rgb{ 14, 19, 27 });
+						x += chw + 2;
+					}
+				}
 				cy += int(24 * s);
 			}
 			// fields at the bottom

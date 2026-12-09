@@ -111,6 +111,7 @@ namespace Fleet
 		std::string                                             photoEmpty;          // shown when there is no picture
 		std::vector<std::pair<std::string, std::vector<Line>>> sections;    // ANGEGRIFFEN VON, ZIEL, INHALT
 		std::vector<std::pair<std::string, std::string>>        facts;       // label, value (Gewicht, Wert)
+		std::vector<std::pair<std::string, Rgb>>                chips;       // after the last fact: the roles on board (crew board)
 		std::vector<Field>                                      fields;
 		int                                                     field = -1;  // the focused field (-1: the map has the focus)
 		std::string                                             hint;        // at the bottom ("Enter: Befehle für ...")

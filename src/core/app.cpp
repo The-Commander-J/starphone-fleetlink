@@ -1448,6 +1448,12 @@ namespace Fleet
 				p.facts.push_back({ "Pilot", pilot ? pilot->name : T("fehlt", "missing") });
 			}
 			p.facts.push_back({ "Crew", crewCount(sh) });
+			bool has[kRoleCount] = {};
+			for (const auto& m : m_crew)
+				if (!m.dead && m.ship == sh.id)
+					for (const auto& sk : m.skills) has[int(sk.role)] = true;
+			for (const Role r : { Role::kWeapons, Role::kShields, Role::kTech })
+				p.chips.push_back({ RoleName(r, true), has[int(r)] ? Ink::kGreen : Rgb{ 74, 82, 94 } });
 			p.fields = ShipFields(sh, false);
 			p.photoSlot = true;
 			p.photoFocus = m_fleetField == 0 && !m_pick;
