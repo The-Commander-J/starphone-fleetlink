@@ -319,7 +319,8 @@ namespace Fleet
 			if (!m.open) return;
 			const float s = g.s, tf = 12.0f * s, f = 17.0f * s, nf = 13.0f * s;
 			const int   rowH = int(38 * s), pad = int(14 * s);
-			std::vector<std::string> note = m.note.empty() ? std::vector<std::string>{} : c.Wrap(m.note, nf, w - 2 * pad, 3);
+			const int   ind = m.red ? int(20 * s) : 0;  // the warning triangle in front of an illegal order
+			std::vector<std::string> note = m.note.empty() ? std::vector<std::string>{} : c.Wrap(m.note, nf, w - 2 * pad - ind, 3);
 			const int   h = int(34 * s) + rowH * int(m.items.size()) + int(10 * s) + (note.empty() ? 0 : int(note.size()) * int(nf * 1.45f) + int(16 * s));
 			y = std::clamp(y, int(8 * s), g.promptTop - h - int(6 * s));
 			const Rgb edge = m.red ? kRedLine : kInk;
@@ -346,8 +347,9 @@ namespace Fleet
 			if (!note.empty()) {
 				int ny = ry + int(8 * s);
 				c.Fill(x + pad, ny - int(4 * s), w - 2 * pad, 1, m.red ? Rgb{ 90, 42, 42 } : kLine);
+				if (m.red) WarnTriangle(c, float(x + pad) + 7 * s, float(ny) + 4 * s + nf * 0.55f, 7 * s, kYellow, Rgb{ 14, 19, 27 });
 				for (const auto& l : note) {
-					c.Text(x + pad, ny + int(4 * s), l, nf, m.red ? kRed : kDim);
+					c.Text(x + pad + ind, ny + int(4 * s), l, nf, m.red ? kRed : kDim);
 					ny += int(nf * 1.45f);
 				}
 			}
@@ -782,7 +784,7 @@ namespace Fleet
 		Header(c, g, v.header, v.right);
 		const int top = g.headerBottom + int(4 * s), bottom = g.promptTop - int(8 * s);
 		const int gap = int(8 * s);
-		const int colW = std::max(int(150 * s), int(float(W - 2 * g.pad - gap * 2) / 2.5f));
+		const int colW = std::max(int(130 * s), int(float(W - 2 * g.pad - gap * 3) / 3.5f));
 		// the crew column, then the ships from v.first; the last one shown may be cut (more to the right)
 		std::vector<int> order;
 		if (!v.columns.empty()) order.push_back(0);

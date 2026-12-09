@@ -292,9 +292,10 @@ namespace Fleet
 			m_menu = {};
 			m_menu.open = true;
 			m_menu.red = illegal && allowed;
-			m_menu.title = Upper(T("Angriffsbefehl: ", "Attack order: ")) + c->name;
+			m_menu.title = Upper(c->name + T(" angreifen mit", ": attack with"));
 			MenuItem all;
-			all.button.label = T("Ganze Flotte greift an", "Whole fleet attacks");
+			all.button.label = T("Ganze Flotte", "Whole fleet");
+			all.button.right = std::to_string(escorts.size()) + T(" Schiffe", " ships");
 			all.button.glyph = Glyph::kFleet;
 			all.button.glyphColor = illegal ? Ink::kRed : Ink::kGreen;
 			all.button.enabled = allowed && escorts.size() > 1;
@@ -304,7 +305,7 @@ namespace Fleet
 			for (const auto* e : escorts) {
 				if (int(m_menu.items.size()) >= kMaxMenuItems) break;
 				MenuItem it;
-				it.button.label = e->name + T(" greift an", " attacks");
+				it.button.label = e->name;
 				it.button.right = Meters(e->Distance(), German());
 				it.button.glyph = Glyph::kShip;
 				it.button.glyphColor = illegal ? Ink::kRed : Ink::kGreen;
@@ -502,6 +503,14 @@ namespace Fleet
 			Refresh(true);
 			return;
 		}
+		case Act::kInventory: {
+			Config::Args a;
+			a.id = a_item.id;
+			if (!Run(Cmd::kInventory, a)) return;
+			m_host.Sound("ok");
+			m_menu.open = false;
+			return;
+		}
 		case Act::kSkills:
 			m_menu.open = false;
 			m_skills = true;
@@ -515,8 +524,8 @@ namespace Fleet
 				return;
 			}
 			m_pending = a_item.id;
-			m_host.Dialog("fire", T("Crewmitglied entlassen?", "Dismiss crew member?"),
-				(m ? m->name : std::string("?")) + T(" verlässt deine Crew.", " leaves your crew."), T("Entlassen", "Dismiss"), T("Abbrechen", "Cancel"));
+			m_host.Dialog("fire", T("Crewmitglied feuern?", "Fire crew member?"),
+				(m ? m->name : std::string("?")) + T(" verlässt deine Crew.", " leaves your crew."), T("Feuern", "Fire"), T("Abbrechen", "Cancel"));
 			return;
 		}
 		default: return;
@@ -756,14 +765,13 @@ namespace Fleet
 			for (const auto* s : FleetShips())
 				if (!ship || s->id != ship->id)
 					add((ship ? T("Versetzen: ", "Move to: ") : T("Stationieren: ", "Station on: ")) + s->name, Act::kAssign, m->id, s->id);
+			// skills, inventory and dismissal stay in reach when there are many ships
+			if (int(m_menu.items.size()) > kMaxMenuItems - 3) m_menu.items.resize(kMaxMenuItems - 3);
 			add(T("Fähigkeiten", "Skills"), Act::kSkills, m->id, 0);
-			add(T("Entlassen", "Dismiss"), Act::kFire, m->id, 0, true);
-			// the skills and the dismissal stay in reach when there are many ships
-			if (int(m_menu.items.size()) >= kMaxMenuItems && (m_menu.items.back().act != Act::kFire)) {
-				m_menu.items.resize(kMaxMenuItems - 2);
-				add(T("Fähigkeiten", "Skills"), Act::kSkills, m->id, 0);
-				add(T("Entlassen", "Dismiss"), Act::kFire, m->id, 0, true);
-			}
+			add(T("Inventar", "Inventory"), Act::kInventory, m->id, 0);
+			m_menu.items.back().button.glyph = Glyph::kInventory;
+			m_menu.items.back().button.glyphColor = Rgb{ 236, 236, 230 };
+			add(T("Feuern", "Fire"), Act::kFire, m->id, 0, true);
 			break;
 		}
 		case BoardCard::kAdd: {
@@ -824,7 +832,7 @@ namespace Fleet
 			m_host.CanvasSize(w, h);
 			const float ref = w > h ? std::min(float(h) * 1.07f, float(w) * 737.0f / 775.0f) : float(std::min(w, h));
 			const float s = ref / 737.0f, pad = ref * 0.05f, gap = 8 * s;
-			const float colW = std::max(150 * s, (float(w) - 2 * pad - gap * 2) / 2.5f);
+			const float colW = std::max(130 * s, (float(w) - 2 * pad - gap * 3) / 3.5f);
 			const int   fit = std::max(1, int((float(w) - 2 * pad - colW - gap) / (colW + gap)));
 			if (m_col >= 1) {
 				if (m_col - 1 < m_first) m_first = m_col - 1;
@@ -1393,7 +1401,15 @@ namespace Fleet
 		if (m_skills) s.prompts = { { back, T("Schließen", "Close") } };
 		else if (m_menu.open) s.prompts = { { kArrowsUD, T("Auswahl", "Select") }, { "Enter", "OK" }, { back, T("Abbrechen", "Cancel") } };
 		else
-			s.prompts = { { kArrowsLR, T("Spalte", "Column") }, { kArrowsUD, "Crew" }, { "Enter", T("Optionen", "Options") }, { back, T("Zurück", "Back") } };
+		{
+			s.prompts = { { kArrowsLR, T("Spalte", "Column") }, { kArrowsUD, "Crew" }, { "Enter", T("Befehle", "Orders") }, { back, T("Zurück", "Back") } };
+			const int ships = int(cols.size()) - 1;
+			if (ships > 2) {
+				const int a = m_first + 1, b = std::min(ships, m_first + 2);
+				s.promptsLeft = T("Schiffe ", "Ships ") + std::to_string(a) + "\xE2\x80\x93" + std::to_string(b) + T(" von ", " of ") + std::to_string(ships) +
+					(b < ships ? " \xE2\x96\xB8" : "");
+			}
+		}
 		a_draw = [s, w, h]() { return DrawBoard(s, w, h); };
 	}
 

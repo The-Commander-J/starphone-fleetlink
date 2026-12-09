@@ -360,6 +360,13 @@ namespace
 		Key(app, kEnter);
 		Key(app, kUp);
 		Key(app, kUp);
+		h.console.clear();
+		Key(app, kEnter);  // the crew member's inventory
+		CHECK(h.console.size() == 1 && h.console[0] == "00000014.openactorcontainer 1");
+		Key(app, kEnter);
+		Key(app, kUp);
+		Key(app, kUp);
+		Key(app, kUp);
 		Key(app, kEnter);
 		Save(h, a_tag + "board_skills");
 		Key(app, kBack);
