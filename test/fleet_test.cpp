@@ -463,6 +463,33 @@ namespace
 		CHECK(h.store[kCharacter]["fleet"].find("1000") != std::string::npos);
 	}
 
+	// a long crew list on one ship scrolls with the selection
+	void TestLongCrew()
+	{
+		FakeHost h;
+		h.dir = Utf8(g_scratch);
+		Scene(h);
+		h.ships[0].crewMax = 16;
+		for (int i = 0; i < 12; ++i) {
+			CrewMember m;
+			m.id = 0x900 + uint32_t(i);
+			m.name = "Crew " + std::to_string(i + 1);
+			m.ship = 0x100;
+			m.skills = { Sk(i % 2 ? "Shield Systems" : "Energy Weapon Systems", 1 + i % 3) };
+			h.crew.push_back(m);
+		}
+		App app(h);
+		app.Start();
+		Open(app);
+		Key(app, kRight);
+		Key(app, kRight);
+		Key(app, kEnter);  // the crew board
+		Key(app, kRight);  // the Frontier column
+		for (int i = 0; i < 13; ++i) Key(app, kDown);
+		Save(h, "board_scroll");
+		CHECK(app.CurrentView() == App::View::kBoard);
+	}
+
 	void TestNoCharacter()
 	{
 		FakeHost h;
@@ -486,6 +513,7 @@ int main(int argc, char** argv)
 	TestApp(1332, 990, "1332_", true);
 	TestApp(756, 1240, "756_", false);
 	TestConfigured();
+	TestLongCrew();
 	TestNoCharacter();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;

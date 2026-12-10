@@ -1144,6 +1144,7 @@ namespace Fleet
 			}
 			return 0;
 		case kFetch:
+			if (ev.target == "photos" && ev.value != 1) m_host.Log("photos: the phone answered no (" + ev.text.substr(0, 200) + ")");
 			if (ev.target == "photos" && ev.value == 1) {
 				ParsePhotos(ev.text);
 				if (m_shown && m_pick) Redraw();

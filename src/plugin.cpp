@@ -88,10 +88,11 @@ namespace
 	RE::Actor* AsActor(RE::TESObjectREFR* a_ref) { return a_ref && a_ref->IsActor() ? static_cast<RE::Actor*>(a_ref) : nullptr; }
 
 	// a value as a share of its maximum (-1: unknown)
-	float Share(RE::Actor* a_actor, RE::ActorValueInfo* a_info)
+	// (ships are references of a generic base form, not actors; references carry actor values too)
+	float Share(RE::TESObjectREFR* a_ref, RE::ActorValueInfo* a_info)
 	{
-		if (!a_actor || !a_info) return -1;
-		const float cur = a_actor->GetActorValue(*a_info), max = a_actor->GetPermanentActorValue(*a_info);
+		if (!a_ref || !a_info) return -1;
+		const float cur = a_ref->GetActorValue(*a_info), max = a_ref->GetPermanentActorValue(*a_info);
 		return max > 0 ? std::clamp(cur / max, 0.0f, 1.0f) : -1;
 	}
 
@@ -211,8 +212,6 @@ namespace
 		if (const auto w = LocationName(ship); !w.empty()) a_out.where = w;
 		if (ship->IsSpaceshipLanded() || ship->IsSpaceshipDocked()) return true;  // the map is for space; no combat badge on the ground
 		a_out.inSpace = true;
-		RE::Actor* shipActor = AsActor(ship);
-		if (shipActor && shipActor->IsInCombat()) a_out.combat = true;
 
 		auto*      avs = RE::ActorValue::GetSingleton();
 		auto*      health = avs ? avs->health : nullptr;
@@ -232,15 +231,27 @@ namespace
 			c.id = r->GetFormID();
 			c.name = RefName(r);
 			Fleet::ToShipFrame(dx, dy, dz, angle.x, angle.y, angle.z, c.x, c.y, c.z);
-			if (RE::Actor* a = AsActor(r)) {
-				if (a->IsDead()) return RE::BSContainer::ForEachResult::kContinue;  // wrecks
+			const auto* rbase = r->GetBaseObject().get();
+			const bool  shipRef = r->IsActor() || (rbase && rbase->GetFormType() == RE::FormType::kGBFM);  // ships: generic base forms
+			if (shipRef) {
+				if (RE::Actor* a = AsActor(r); a && a->IsDead()) return RE::BSContainer::ForEachResult::kContinue;
 				c.kind = a_config.IsStationName(c.name) ? Fleet::Kind::kStation : Fleet::Kind::kShip;
-				c.hull = Share(a, health);
-				c.shield = Share(a, shield);
-				c.combat = a->IsInCombat();
-				if (a->currentProcess)
-					if (const auto t = a->currentProcess->target.get()) c.target = t->GetFormID();
+				c.hull = Share(r, health);
+				c.shield = Share(r, shield);
+				if (c.hull == 0) return RE::BSContainer::ForEachResult::kContinue;  // a wreck
 				RE::Actor* pilot = r == ship ? nullptr : r->GetSpaceshipPilot();
+				// the ship's fight is its pilot's (the ship itself is no actor)
+				RE::Actor* brain = AsActor(r) ? AsActor(r) : pilot;
+				if (brain) {
+					c.combat = brain->IsInCombat();
+					if (brain->currentProcess)
+						if (const auto t = brain->currentProcess->target.get()) {
+							c.target = t->GetFormID();
+							// a pilot aims at a ship's pilot or the player: count it as that ship
+							if (auto* ta = AsActor(t.get()))
+								if (auto* ts = ta->GetSpaceship(); ts && ts != r) c.target = ts->GetFormID();
+						}
+				}
 				c.hasPilot = pilot != nullptr;
 				if (pilot) c.pilot = RefName(pilot);
 				if (r == ship) c.side = Fleet::Side::kPlayer, c.x = c.y = c.z = 0;
@@ -403,13 +414,13 @@ namespace
 			if (s.name.empty() && g_escorts.count(id)) s.name = g_escorts[id];
 			s.home = id == g_home;
 			s.fleet = s.home || g_escorts.count(id) > 0;
-			if (RE::Actor* a = AsActor(ref)) {
-				s.hull = Share(a, avs ? avs->health : nullptr);
-				s.shield = Share(a, ValueInfo(g_shieldAv));
+			{
+				s.hull = Share(ref, avs ? avs->health : nullptr);
+				s.shield = Share(ref, ValueInfo(g_shieldAv));
 				if (crewAv) {
-					const float v = a->GetActorValue(*crewAv), p = a->GetPermanentActorValue(*crewAv);
+					const float v = ref->GetActorValue(*crewAv), p = ref->GetPermanentActorValue(*crewAv);
 					static float loggedV = -2;
-					if (s.home && v != loggedV) REX::INFO("home ship crew stations: value {} permanent {}", v, p), loggedV = v;
+					if (s.home && v != loggedV) REX::INFO("home ship: hull {:.2f} shield {:.2f} crew stations {} / {}", s.hull, s.shield, v, p), loggedV = v;
 					const float n = std::max(v, p);
 					if (n > 0 && n < 64) s.crewMax = int(n);
 				}
@@ -433,6 +444,9 @@ namespace
 					if (!pr.perk || pr.currentRank <= 0) continue;
 					const char* n = pr.perk->GetFullName();
 					if (!n || !*n) continue;
+					// skills only: not the game's helper perks ("Player Weapon Mod Perk", "WIP Carry Capacity")
+					const std::string_view pn = n;
+					if (pn.find("Perk") != std::string_view::npos || pn.find("WIP") != std::string_view::npos) continue;
 					Fleet::Skill sk;
 					sk.name = n;
 					sk.rank = std::clamp(int(pr.currentRank), 1, 4);
@@ -543,6 +557,11 @@ namespace
 		void Ships(std::vector<Fleet::ShipInfo>& a_ships, std::vector<Fleet::CrewMember>& a_crew) override { GameShips(a_ships, a_crew); }
 
 		bool CtrlHeld() override { return WinLang::CtrlHeld(); }
+
+		void Fetch(const std::string& a_key, const std::string& a_tag) override
+		{
+			if (HAS(Fetch) && g_api->Fetch(g_app, a_key.c_str(), a_tag.c_str()) != 0) REX::WARN("the phone refused Fetch '{}'", a_key);
+		}
 
 		void Console(const std::string& a_line) override { RunConsole(a_line); }
 

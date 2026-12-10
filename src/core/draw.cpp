@@ -906,6 +906,23 @@ namespace Fleet
 				}
 			}
 			y += int(24 * s);
+			// the selected column scrolls so its card stays in view; the title and chips stay
+			const int listTop = y;
+			if (ci == v.col) {
+				int yy = y, k = 0, selBottom = 0;
+				for (const auto& [heading, cards] : col.groups) {
+					if (!heading.empty()) yy += int(15 * s);
+					for (const Card& cd : cards) {
+						const int ch = cd.add || cd.full || cd.need ? int(30 * s) : int(40 * s);
+						if (k == v.card) selBottom = yy + ch;
+						yy += ch + int(5 * s);
+						++k;
+					}
+				}
+				const int limit = bottom - int(8 * s);
+				if (selBottom > limit) y -= selBottom - limit;
+			}
+			c.Clip(listTop, bottom);
 			int idx = 0;
 			for (const auto& [heading, cards] : col.groups) {
 				if (!heading.empty()) {
@@ -933,7 +950,7 @@ namespace Fleet
 						c.Text(tx, y + int(5 * s), c.Fit(cd.name, 14.0f * s, cx + cwid - tx - 4), 14.0f * s, kInk);
 						c.Text(cx + int(10 * s), y + int(23 * s), c.Fit(cd.sub, 11.0f * s, cwid - int(14 * s)), 11.0f * s, kDim);
 					}
-					if (sel) selX = cx, selY = y, selW = cwid, selH = ch;
+					if (sel) selX = cx, selY = std::max(y, listTop), selW = cwid, selH = std::min(ch, y + ch - selY);
 					y += ch + int(5 * s);
 					++idx;
 				}
