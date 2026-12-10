@@ -106,27 +106,36 @@ namespace
 		return info;
 	}
 
-	RE::TESFaction* CrewFaction()
+	// the factions of hired crew and companions (as in Squad Link: CurrentCrewFaction 00014312 as The Gang's All
+	// Here checks hired crew, AvailableCrewFaction, CurrentFollowerFaction)
+	const std::vector<RE::TESFaction*>& CrewFactions()
 	{
-		// CurrentCrewFaction (Starfield.esm 00014312, as The Gang's All Here checks hired crew)
-		static RE::TESFaction* f = nullptr;
-		static bool            tried = false;
+		static std::vector<RE::TESFaction*> out;
+		static bool                         tried = false;
 		if (!tried) {
 			tried = true;
-			f = RE::TESForm::LookupByID<RE::TESFaction>(0x00014312);
-			if (!f) f = RE::TESForm::LookupByEditorID<RE::TESFaction>("CurrentCrewFaction");
-			REX::INFO("crew faction: {}", f ? "found" : "not found");
+			if (auto* f = RE::TESForm::LookupByID<RE::TESFaction>(0x00014312)) out.push_back(f);
+			for (const char* edid : { "CurrentCrewFaction", "AvailableCrewFaction", "CurrentFollowerFaction" })
+				if (auto* f = RE::TESForm::LookupByEditorID<RE::TESFaction>(edid); f && std::find(out.begin(), out.end(), f) == out.end())
+					out.push_back(f);
+			REX::INFO("crew factions: {}", out.size());
+			for (auto* f : out) REX::INFO("  faction {:08X} '{}'", f->GetFormID(), f->GetFormEditorID() ? f->GetFormEditorID() : "");
 		}
-		return f;
+		return out;
 	}
+
+	std::set<std::uint32_t> g_crewIds;  // everyone found as crew by the last read of ships and crew
 
 	bool IsCrew(RE::Actor* a_actor)
 	{
 		if (!a_actor) return false;
-		if (a_actor->boolBits.all(RE::Actor::BOOL_BITS::kPlayerTeammate)) return true;
-		auto* f = CrewFaction();
-		return f && a_actor->IsInFaction(f);
+		if (a_actor->boolBits.all(RE::Actor::BOOL_BITS::kPlayerTeammate) || g_crewIds.count(a_actor->GetFormID())) return true;
+		for (auto* f : CrewFactions())
+			if (a_actor->IsInFaction(f)) return true;
+		return false;
 	}
+
+	std::string g_shieldAv = "ShipSystemShieldsHealth";
 
 	// ---- crew lists on references (as in Squad Link / StarPhone Pro Max: extra data 0xE2) ----
 	constexpr REL::ID kFindExtra{ 37878 };
@@ -189,14 +198,19 @@ namespace
 		a_out = {};
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		if (!player || !player->parentCell) return false;
+		g_shieldAv = a_config.shieldAv;
 		a_out.where = LocationName(player);
-		a_out.combat = player->IsInCombat();
 		RE::TESObjectREFR* ship = player->GetSpaceship();
+		{
+			static int logged = -1;
+			const int  now = player->IsInCombat() ? 1 : 0;
+			if (now != logged) REX::INFO("player in combat (game): {}", now), logged = now;
+		}
 		if (!ship || !ship->parentCell) return true;
 		g_home = ship->GetFormID();
-		if (ship->IsSpaceshipLanded()) return true;
+		if (const auto w = LocationName(ship); !w.empty()) a_out.where = w;
+		if (ship->IsSpaceshipLanded() || ship->IsSpaceshipDocked()) return true;  // the map is for space; no combat badge on the ground
 		a_out.inSpace = true;
-		a_out.where = LocationName(ship);
 		RE::Actor* shipActor = AsActor(ship);
 		if (shipActor && shipActor->IsInCombat()) a_out.combat = true;
 
@@ -277,6 +291,7 @@ namespace
 			if (c.side != Fleet::Side::kNeutral || c.kind == Fleet::Kind::kCargo) continue;
 			if (c.target && ours.count(c.target)) g_hostile.insert(c.id);
 			if (g_hostile.count(c.id)) c.side = Fleet::Side::kEnemy;
+			if (c.side == Fleet::Side::kEnemy) a_out.combat = true;
 		}
 		static std::size_t logged = std::size_t(-1);
 		if (logged != a_out.contacts.size()) {
@@ -322,38 +337,60 @@ namespace
 		if (auto* s = player->GetSpaceship()) g_home = s->GetFormID();
 		ScanForms();
 
-		// the crew: hired, alive
-		std::map<std::uint32_t, RE::Actor*> crew;
-		for (const auto id : g_actorIds) {
-			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
-			if (!a || a == player || a->IsDeleted() || a->IsDead()) continue;
-			auto* f = CrewFaction();
-			if (f && a->IsInFaction(f)) crew[id] = a;
-		}
-
-		// the ships: the home ship, escorts, and references whose crew list holds hired crew (not outposts)
+		// the crew: everyone in the crew list of the home ship, an escort or an outpost (as Squad Link and StarPhone Pro
+		// Max read them), and the hired crew in the factions (unassigned)
 		const auto*                            beacon = RE::TESForm::LookupByID(0x002C60E9);  // the outpost beacon
-		std::map<std::uint32_t, std::uint32_t> shipOf;  // crew -> ship
+		std::map<std::uint32_t, RE::Actor*>    crew;
+		std::map<std::uint32_t, std::uint32_t> shipOf;   // crew -> ship
+		std::map<std::uint32_t, std::string>   placeOf;  // crew -> outpost
 		std::vector<std::uint32_t>             shipIds;
 		if (g_home) shipIds.push_back(g_home);
 		for (const auto& [id, name] : g_escorts)
 			if (std::find(shipIds.begin(), shipIds.end(), id) == shipIds.end()) shipIds.push_back(id);
-		for (const auto rid : g_crewRefs) {
+		auto take = [&](std::uint32_t a_id) -> RE::Actor* {
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(a_id);
+			if (!a || a == player || a->IsDeleted() || a->IsDead()) return nullptr;
+			crew[a_id] = a;
+			return a;
+		};
+		static std::size_t loggedLists = std::size_t(-1);
+		const bool         logLists = loggedLists != g_crewRefs.size();
+		loggedLists = g_crewRefs.size();
+		// the player's ships first (the home ship may be newer than the last scan), then every other list
+		std::vector<std::uint32_t> lists = shipIds;
+		for (const auto rid : g_crewRefs)
+			if (std::find(lists.begin(), lists.end(), rid) == lists.end()) lists.push_back(rid);
+		for (const auto rid : lists) {
 			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(rid);
-			if (!ref) continue;
-			if (beacon && ref->GetBaseObject().get() == beacon) continue;
-			bool ours = false;
-			for (const auto h : CrewHandles(ref))
-				if (const auto id = HandleToId(h); crew.count(id)) {
-					ours = true;
-					shipOf[id] = rid;
-				}
-			if (ours && std::find(shipIds.begin(), shipIds.end(), rid) == shipIds.end()) shipIds.push_back(rid);
+			if (!ref || ref->IsDeleted()) continue;
+			const auto* base = ref->GetBaseObject().get();
+			const bool  outpost = beacon && base == beacon;
+			const bool  ship = std::find(shipIds.begin(), shipIds.end(), rid) != shipIds.end() || ref->IsActor();
+			const auto  handles = CrewHandles(ref);
+			if (logLists)
+				REX::INFO("crew list on {:08X} '{}' (base {:08X} type {:02X}): {} entries{}{}", rid, RefName(ref), base ? base->GetFormID() : 0,
+					base ? std::uint32_t(base->GetFormType()) : 0, handles.size(), outpost ? ", outpost" : "", ship ? ", ship" : "");
+			if (!outpost && !ship) continue;  // crew for hire in bars and shops
+			// a ship of the player's: any other ship holds its own (non player) crew
+			if (ship && std::find(shipIds.begin(), shipIds.end(), rid) == shipIds.end()) continue;
+			for (const auto h : handles) {
+				const auto id = HandleToId(h);
+				if (!id || !take(id)) continue;
+				if (outpost) placeOf[id] = LocationName(ref);
+				else shipOf[id] = rid;
+			}
 		}
-		// the home ship's crew list too (it may hold crew while the scan is old)
-		if (auto* home = RE::TESForm::LookupByID<RE::TESObjectREFR>(g_home))
-			for (const auto h : CrewHandles(home))
-				if (const auto id = HandleToId(h); crew.count(id)) shipOf[id] = g_home;
+		// ships the player owns that hold their crew but are not around: from the hired crew in the factions
+		for (const auto id : g_actorIds) {
+			if (crew.count(id)) continue;
+			auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
+			if (!a || a == player || a->IsDeleted() || a->IsDead()) continue;
+			bool in = false;
+			for (auto* f : CrewFactions()) in = in || a->IsInFaction(f);
+			if (in) crew[id] = a;
+		}
+		g_crewIds.clear();
+		for (const auto& [id, a] : crew) g_crewIds.insert(id);
 
 		auto* crewAv = ValueInfo("SpaceshipCrewRating");
 		auto* avs = RE::ActorValue::GetSingleton();
@@ -368,9 +405,13 @@ namespace
 			s.fleet = s.home || g_escorts.count(id) > 0;
 			if (RE::Actor* a = AsActor(ref)) {
 				s.hull = Share(a, avs ? avs->health : nullptr);
+				s.shield = Share(a, ValueInfo(g_shieldAv));
 				if (crewAv) {
-					const float v = a->GetPermanentActorValue(*crewAv);
-					if (v > 0 && v < 64) s.crewMax = int(v);
+					const float v = a->GetActorValue(*crewAv), p = a->GetPermanentActorValue(*crewAv);
+					static float loggedV = -2;
+					if (s.home && v != loggedV) REX::INFO("home ship crew stations: value {} permanent {}", v, p), loggedV = v;
+					const float n = std::max(v, p);
+					if (n > 0 && n < 64) s.crewMax = int(n);
 				}
 			}
 			if (!s.home)
@@ -386,7 +427,7 @@ namespace
 			m.name = RefName(a);
 			const auto it = shipOf.find(id);
 			m.ship = it != shipOf.end() ? it->second : 0;
-			if (!m.ship) m.where = LocationName(a);
+			if (!m.ship) m.where = placeOf.count(id) ? placeOf[id] : LocationName(a);
 			if (a->perks && a->perks->perkRanks) {
 				for (const auto& pr : *a->perks->perkRanks) {
 					if (!pr.perk || pr.currentRank <= 0) continue;
