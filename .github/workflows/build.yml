@@ -26,6 +26,8 @@ jobs:
         run: xmake config -y --mode=releasedbg --toolchain=msvc
 
       - name: build
+        env:
+          FLEETLINK_SHA: ${{ github.event.pull_request.head.sha || github.sha }}  # the branch's commit, not the merge
         run: xmake build -y -vD StarPhoneFleetLink
 
       - name: test

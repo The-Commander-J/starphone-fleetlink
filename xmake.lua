@@ -26,9 +26,9 @@ target("StarPhoneFleetLink")
     add_packages("stb", "nlohmann_json")
     add_syslinks("user32")
     add_cxflags("/utf-8")
-    -- the commit in the log, so a test can tell which build runs (GitHub Actions: GITHUB_SHA)
+    -- the commit in the log, so a test can tell which build runs (GitHub Actions: FLEETLINK_SHA, the branch's commit)
     on_load(function (target)
-        local sha = os.getenv("GITHUB_SHA") or ""
+        local sha = os.getenv("FLEETLINK_SHA") or ""
         if sha == "" then
             sha = try { function () return os.iorun("git rev-parse --short HEAD") end } or "local"
         end
