@@ -125,6 +125,8 @@ namespace Fleet
 		case Cmd::kPilot: return "pilot";
 		case Cmd::kFire: return "fire";
 		case Cmd::kInventory: return "inventory";
+		case Cmd::kFleetAdd: return "fleet_add";
+		case Cmd::kFleetRemove: return "fleet_remove";
 		default: return "";
 		}
 	}
@@ -168,7 +170,7 @@ namespace Fleet
 			   ";   FC_QUST_Manager, as its terminal does. The directive is fleet-wide there, the distance per ship.\n"
 			   "\n"
 			   "[general]\n"
-			   "version = 2\n"
+			   "version = 3\n"
 			   "\n"
 			   "[status]\n"
 			   "; Wert (Actor Value) der Schilde eines Schiffs / the ship's shield value\n"
@@ -189,7 +191,11 @@ namespace Fleet
 			   "assign = cqf FC_QUST_Manager \"FC_Script_FleetManager.AssignCrewToShip\" {id} {ship}\n"
 			   "unassign = cqf FC_QUST_Manager \"FC_Script_FleetManager.DismissCrewFromShip\" {id} {ship} {global:FC_GLOB_RelocateDismissedCrew}\n"
 			   "pilot = cqf FC_QUST_Manager \"FC_Script_FleetManager.AssignPilot\" {id} {ship}\n"
-			   "fire = cqf FC_QUST_Manager \"FC_Script_FleetManager.FireCrewMember\" {id}\n";
+			   "fire = cqf FC_QUST_Manager \"FC_Script_FleetManager.FireCrewMember\" {id}\n"
+			   "; Schiff in die aktive Flotte / aus ihr heraus (Fleet Commander nimmt dabei die Crew vom Schiff)\n"
+			   ";   ship into / out of the active fleet (Fleet Commander takes the crew off the ship)\n"
+			   "fleet_add = cqf FC_QUST_Manager \"FC_Script_FleetManager.AddShipToActiveFleet\" {id}\n"
+			   "fleet_remove = cqf FC_QUST_Manager \"FC_Script_FleetManager.RemoveShipFromActiveFleet\" {id}\n";
 	}
 
 	void Config::Parse(const std::string& a_text)

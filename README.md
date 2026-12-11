@@ -54,6 +54,14 @@ Fleet Commander (aus seinen Skripten in `fleet commander - main.ba2`):
 | `unassign` | `cqf … "FC_Script_FleetManager.DismissCrewFromShip" {id} {ship} {global:FC_GLOB_RelocateDismissedCrew}` | |
 | `pilot` | `cqf … "FC_Script_FleetManager.AssignPilot" {id} {ship}` | |
 | `fire` | `cqf … "FC_Script_FleetManager.FireCrewMember" {id}` | |
+| `fleet_add` | `cqf … "FC_Script_FleetManager.AddShipToActiveFleet" {id}` | Nimmt die bisherige Crew vom Schiff; höchstens so viele Schiffe, wie der Rang in Raumschiffkommando erlaubt |
+| `fleet_remove` | `cqf … "FC_Script_FleetManager.RemoveShipFromActiveFleet" {id}` | Zieht die ganze Crew des Schiffs ab |
+
+Stammcrew: Verlässt ein Schiff über das Handy die Flotte, merkt sich Fleet Link pro Charakter Pilot und Crew. Kommt es
+über das Handy zurück, setzt Fleet Link sie nach 2,5 Sekunden wieder ein (wer inzwischen auf einem anderen Schiff,
+fort oder gefeuert ist, bleibt, wo er ist; das Handy sagt, wer fehlt). Welche Schiffe in der aktiven Flotte sind,
+verrät Fleet Commander nicht: Fleet Link zählt ein Schiff dazu, wenn es mit dir fliegt oder über das Handy
+hinzugefügt wurde.
 
 Die App liest außerdem die Distanz jedes Schiffs (`FC_AVIF_FollowDistance`) und die Direktive (`FC_GLOB_FleeCombat`)
 aus dem Spiel, sodass Änderungen am Terminal von Fleet Commander auch im Handy stehen.

@@ -483,6 +483,13 @@ namespace
 		if (g_home) shipIds.push_back(g_home);
 		for (const auto& [id, name] : g_escorts)
 			if (std::find(shipIds.begin(), shipIds.end(), id) == shipIds.end()) shipIds.push_back(id);
+		// the player's other ships: ships (generic base forms) with a crew list, so they can join the active fleet
+		for (const auto rid : g_crewRefs) {
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(rid);
+			if (!ref || ref->IsDeleted() || std::find(shipIds.begin(), shipIds.end(), rid) != shipIds.end()) continue;
+			const auto* base = ref->GetBaseObject().get();
+			if (base && base->GetFormType() == RE::FormType::kGBFM) shipIds.push_back(rid);
+		}
 		auto take = [&](std::uint32_t a_id) -> RE::Actor* {
 			auto* a = RE::TESForm::LookupByID<RE::Actor>(a_id);
 			if (!a || a == player || a->IsDeleted() || a->IsDead()) return nullptr;

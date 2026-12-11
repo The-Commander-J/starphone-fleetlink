@@ -455,7 +455,7 @@ namespace
 		FakeHost h;
 		const auto dir = g_scratch / "configured";
 		std::filesystem::create_directories(dir);
-		WriteFile(dir / kIniName, "[general]\nversion=2\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
+		WriteFile(dir / kIniName, "[general]\nversion=3\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
 		h.dir = Utf8(dir);
 		Scene(h);
 		App app(h);
@@ -480,6 +480,53 @@ namespace
 		CHECK(h.console.size() == 1 && h.console[0] == "00000200.fcjump");
 		// the distance is kept for the character
 		CHECK(h.store[kCharacter]["fleet"].find("1000") != std::string::npos);
+	}
+
+
+	// a ship out of the active fleet and back in: Fleet Link keeps its regular crew and puts it back aboard
+	void TestFleetMembers()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "members";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		App app(h);
+		app.Start();
+		Open(app);
+		Key(app, kRight);
+		Key(app, kEnter);
+		CHECK(app.CurrentView() == App::View::kFleet);
+		Key(app, kDown);   // Mantis Vanguard, flown by Sarah Morgan
+		Key(app, kEnter);  // the picture
+		Key(app, kDown);
+		Key(app, kDown);
+		Key(app, kDown);   // remove from the fleet
+		Save(h, "fleet_remove_field");
+		Key(app, kEnter);
+		CHECK(h.dialogTag == "fleet_remove");
+		h.console.clear();
+		Dialog(app, "fleet_remove", 0);
+		CHECK(h.console.size() == 1 && h.console[0] == "cqf FC_QUST_Manager \"FC_Script_FleetManager.RemoveShipFromActiveFleet\" 00000200");
+		CHECK(h.store[kCharacter]["fleet"].find("regulars") != std::string::npos);
+		const ShipInfo* mantis = nullptr;
+		for (const auto& s : app.Ships())
+			if (s.id == 0x200) mantis = &s;
+		CHECK(mantis && !mantis->fleet);
+		// now below the escorts: home, Starhawk, Mantis Vanguard, Razorleaf
+		Key(app, kDown);
+		Save(h, "fleet_out");
+		Key(app, kEnter);
+		Key(app, kDown);  // add to the fleet
+		Key(app, kEnter);
+		CHECK(h.dialogTag == "fleet_add");
+		h.console.clear();
+		Dialog(app, "fleet_add", 0);
+		CHECK(h.console.size() == 1 && h.console[0] == "cqf FC_QUST_Manager \"FC_Script_FleetManager.AddShipToActiveFleet\" 00000200");
+		CHECK(h.timers.count("restore") && h.timers["restore"] == 2500);
+		h.console.clear();
+		app.OnEvent({ kTimer, "restore", 0, 0, "" });
+		CHECK(!h.console.empty() && h.console.back() == "cqf FC_QUST_Manager \"FC_Script_FleetManager.AssignPilot\" 00000010 00000200");
 	}
 
 	// a long crew list on one ship scrolls with the selection
@@ -532,6 +579,7 @@ int main(int argc, char** argv)
 	TestApp(1332, 990, "1332_", true);
 	TestApp(756, 1240, "756_", false);
 	TestConfigured();
+	TestFleetMembers();
 	TestLongCrew();
 	TestNoCharacter();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);

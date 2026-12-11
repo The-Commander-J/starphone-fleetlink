@@ -137,13 +137,27 @@ namespace Fleet
 		m_distance.clear();
 		m_directive.clear();
 		m_picture.clear();
+		m_member.clear();
+		m_regulars.clear();
 		const auto j = nlohmann::json::parse(text, nullptr, false);
 		if (j.is_object()) {
 			try {
 				if (j.contains("picture") && j["picture"].is_object())
 					for (const auto& [k, v] : j["picture"].items())
 						if (const uint32_t id = ParseHex(k); id && v.is_string()) m_picture[id] = v.get<std::string>();
-				for (const auto& [key, map] : { std::pair<const char*, std::map<uint32_t, int>*>{ "distance", &m_distance }, { "directive", &m_directive } })
+				if (j.contains("regulars") && j["regulars"].is_object())
+					for (const auto& [k, v] : j["regulars"].items()) {
+						const uint32_t id = ParseHex(k);
+						if (!id || !v.is_object()) continue;
+						Regulars r;
+						if (v.contains("pilot") && v["pilot"].is_string()) r.pilot = ParseHex(v["pilot"].get<std::string>());
+						if (v.contains("crew") && v["crew"].is_array())
+							for (const auto& c : v["crew"])
+								if (c.is_string())
+									if (const uint32_t m = ParseHex(c.get<std::string>())) r.crew.push_back(m);
+						m_regulars[id] = r;
+					}
+				for (const auto& [key, map] : { std::pair<const char*, std::map<uint32_t, int>*>{ "distance", &m_distance }, { "directive", &m_directive }, { "member", &m_member } })
 					if (j.contains(key) && j[key].is_object())
 						for (const auto& [k, v] : j[key].items())
 							if (const uint32_t id = ParseHex(k); id && v.is_number_integer()) (*map)[id] = v.get<int>();
@@ -162,6 +176,14 @@ namespace Fleet
 		for (const auto& [id, v] : m_directive) j["directive"][Hex8(id)] = v;
 		j["picture"] = nlohmann::json::object();
 		for (const auto& [id, v] : m_picture) j["picture"][Hex8(id)] = v;
+		j["member"] = nlohmann::json::object();
+		for (const auto& [id, v] : m_member) j["member"][Hex8(id)] = v;
+		j["regulars"] = nlohmann::json::object();
+		for (const auto& [id, r] : m_regulars) {
+			nlohmann::json crew = nlohmann::json::array();
+			for (const auto m : r.crew) crew.push_back(Hex8(m));
+			j["regulars"][Hex8(id)] = { { "pilot", Hex8(r.pilot) }, { "crew", crew } };
+		}
 		const std::string text = j.dump();
 		m_host.StoreSet(kCharacter, "fleet", &text);
 	}
@@ -174,8 +196,10 @@ namespace Fleet
 		if (a_ships) {
 			m_host.Ships(m_ships, m_crew);
 			// what Fleet Commander has set wins over what Fleet Link remembers
-			for (const auto& s : m_ships) {
+			for (auto& s : m_ships) {
 				if (s.home) continue;
+				// added or taken out through Fleet Link (Fleet Commander does not tell which ships are in its fleet)
+				if (const auto it = m_member.find(s.id); it != m_member.end()) s.fleet = it->second != 0;
 				if (s.follow >= 0) m_distance[s.id] = s.follow;
 				if (s.fleet && s.directive != Directive::kUnknown) m_directive[s.id] = int(s.directive);
 			}
@@ -585,7 +609,9 @@ namespace Fleet
 	{
 		// (the ship inventory (2) is left out: ships are no actors, and no known way opens another ship's cargo)
 		if (a_map) return a_ship.home ? std::vector<int>{} : std::vector<int>{ 0, 1, 3 };
-		return a_ship.home ? std::vector<int>{ 5 } : std::vector<int>{ 5, 0, 1 };
+		// 6 out of the active fleet, 7 into it
+		if (a_ship.home) return { 5 };
+		return a_ship.fleet ? std::vector<int>{ 5, 0, 1, 6 } : std::vector<int>{ 5, 7 };
 	}
 
 	std::vector<Field> App::ShipFields(const ShipInfo& a_ship, bool a_map) const
@@ -608,6 +634,15 @@ namespace Fleet
 			}
 			case 2:
 				f.value = T("Inventar", "Inventory");
+				f.button = true;
+				break;
+			case 6:
+				f.value = T("Aus der Flotte entfernen", "Remove from the fleet");
+				f.button = true;
+				f.danger = true;
+				break;
+			case 7:
+				f.value = T("Zur Flotte hinzufügen", "Add to the fleet");
 				f.button = true;
 				break;
 			default:
@@ -661,6 +696,28 @@ namespace Fleet
 		}
 		if (a_key == kEnter && kind == 5) {
 			OpenPicker(a_ship);
+			return 1;
+		}
+		if (a_key == kEnter && (kind == 6 || kind == 7)) {
+			const Cmd cmd = kind == 6 ? Cmd::kFleetRemove : Cmd::kFleetAdd;
+			if (!m_config.Has(cmd)) {
+				NotSetUp(cmd);
+				return 1;
+			}
+			m_pending = a_ship.id;
+			if (kind == 6)
+				m_host.Dialog("fleet_remove", T("Aus der Flotte entfernen?", "Remove from the fleet?"),
+					a_ship.name + T(" verlässt die aktive Flotte. Fleet Commander nimmt die Crew vom Schiff; Fleet Link merkt sie sich als Stammcrew.",
+									" leaves the active fleet. Fleet Commander takes the crew off the ship; Fleet Link keeps it as the regular crew."),
+					T("Entfernen", "Remove"), T("Abbrechen", "Cancel"));
+			else {
+				const auto it = m_regulars.find(a_ship.id);
+				const bool has = it != m_regulars.end() && (it->second.pilot || !it->second.crew.empty());
+				m_host.Dialog("fleet_add", T("Zur Flotte hinzufügen?", "Add to the fleet?"),
+					a_ship.name + T(" kommt in die aktive Flotte. Fleet Commander nimmt dabei die jetzige Crew vom Schiff.", " joins the active fleet. Fleet Commander takes the current crew off the ship.") +
+						(has ? T(" Danach setzt Fleet Link die Stammcrew wieder ein.", " Fleet Link then puts the regular crew back aboard.") : std::string()),
+					T("Hinzufügen", "Add"), T("Abbrechen", "Cancel"));
+			}
 			return 1;
 		}
 		if (a_key == kEnter && kind == 3) {
@@ -779,6 +836,59 @@ namespace Fleet
 		m_host.Sound("move");
 		Redraw();
 		return 1;
+	}
+
+	// the regular crew of a ship that came back into the fleet: aboard again, the pilot in the seat. Who is on
+	// another ship now, gone or fired stays where they are; the phone says who is missing.
+	void App::RestoreRegulars()
+	{
+		const uint32_t ship = m_restore;
+		m_restore = 0;
+		const auto it = m_regulars.find(ship);
+		if (!ship || it == m_regulars.end()) return;
+		Refresh(true);
+		const ShipInfo* sh = Ship(ship);
+		if (!sh) return;
+		std::vector<std::string> missing;
+		int                      aboard = 0;
+		auto                     free = [&](uint32_t a_id) -> const CrewMember* {
+			const CrewMember* m = Member(a_id);
+			if (!m || m->dead) {
+				missing.push_back(m ? m->name : Hex8(a_id));
+				return nullptr;
+			}
+			if (m->ship && m->ship != ship) {
+				const ShipInfo* other = Ship(m->ship);
+				missing.push_back(m->name + T(" (auf ", " (on ") + (other ? other->name : std::string("?")) + ")");
+				return nullptr;
+			}
+			return m;
+		};
+		for (const auto id : it->second.crew) {
+			const CrewMember* m = free(id);
+			if (!m) continue;
+			if (sh->crewMax >= 0 && aboard >= sh->crewMax - (it->second.pilot ? 1 : 0)) {
+				missing.push_back(m->name + T(" (kein Platz)", " (no room)"));
+				continue;
+			}
+			Config::Args a;
+			a.id = id, a.ship = ship;
+			if (m->ship == ship || Run(Cmd::kAssign, a)) ++aboard;
+		}
+		if (const uint32_t p = it->second.pilot)
+			if (free(p)) {
+				Config::Args a;
+				a.id = p, a.ship = ship;
+				Run(Cmd::kPilot, a);
+			}
+		m_host.Log("regular crew of " + sh->name + ": " + std::to_string(aboard) + " aboard, " + std::to_string(missing.size()) + " missing");
+		if (!missing.empty()) {
+			std::string list;
+			for (const auto& n : missing) list += (list.empty() ? "" : ", ") + n;
+			m_host.Dialog("info", T("Stammcrew", "Regular crew"), sh->name + T(": nicht wieder an Bord: ", ": not back aboard: ") + list, "OK", "");
+		}
+		Refresh(true);
+		if (m_shown) Redraw();
 	}
 
 	int App::FleetKey(int a_key)
@@ -1144,6 +1254,10 @@ namespace Fleet
 			default: return 0;
 			}
 		case kTimer:
+			if (ev.target == "restore") {
+				RestoreRegulars();
+				return 0;
+			}
 			if (!m_shown || m_view == View::kNoCharacter) return 0;
 			if (ev.target == "tick") {
 				// ships and crew every few seconds (the crew lists take a moment), the map every tick
@@ -1169,6 +1283,33 @@ namespace Fleet
 				if (ev.target == "jump" && Run(Cmd::kJump, a)) {
 					m_host.Sound("ok");
 					m_field = m_fleetField = -1;
+				} else if (ev.target == "fleet_remove") {
+					// keep who flies and crews it, then take it out
+					Regulars r;
+					if (const ShipInfo* sh = Ship(m_pending)) r.pilot = sh->pilot;
+					for (const auto& m : m_crew)
+						if (!m.dead && m.ship == m_pending && m.id != r.pilot) r.crew.push_back(m.id);
+					if (Run(Cmd::kFleetRemove, a)) {
+						if (r.pilot || !r.crew.empty()) m_regulars[m_pending] = r;
+						m_member[m_pending] = 0;
+						SaveCharacter();
+						m_host.Sound("ok");
+						m_fleetField = -1;
+						Refresh(true);
+					}
+				} else if (ev.target == "fleet_add") {
+					if (Run(Cmd::kFleetAdd, a)) {
+						m_member[m_pending] = 1;
+						SaveCharacter();
+						m_host.Sound("ok");
+						m_fleetField = -1;
+						// Fleet Commander takes the crew off first (its script runs on its own), then the regulars go back
+						if (m_regulars.count(m_pending)) {
+							m_restore = m_pending;
+							m_host.SetTimer("restore", 2500, false);
+						}
+						Refresh(true);
+					}
 				} else if (ev.target == "fire" && Run(Cmd::kFire, a)) {
 					m_host.Sound("ok");
 					m_menu.open = false;
@@ -1412,6 +1553,12 @@ namespace Fleet
 		s.header = T("Flotte", "Fleet");
 		const auto ships = FleetShips();
 		s.right = std::to_string(ships.size()) + T(ships.size() == 1 ? " Schiff" : " Schiffe", ships.size() == 1 ? " ship" : " ships");
+		{
+			// Fleet Commander's count of its active fleet (escorts, the home ship not counted)
+			float n = 0, max = 0;
+			if (m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", n) && m_host.GlobalValue("FC_GLOB_MaxShipsActiveFleet", max) && max > 0)
+				s.right = T("Aktive Flotte ", "Active fleet ") + std::to_string(int(n)) + " / " + std::to_string(int(max));
+		}
 		s.empty = T("Kein Schiff gefunden. Fleet Link zeigt das Heimatschiff und Schiffe mit deiner Crew.",
 			"No ship found. Fleet Link shows the home ship and ships with your crew.");
 		auto crewCount = [this](const ShipInfo& sh) {
@@ -1461,6 +1608,12 @@ namespace Fleet
 				p.facts.push_back({ "Pilot", pilot ? pilot->name : T("fehlt", "missing") });
 			}
 			p.facts.push_back({ "Crew", crewCount(sh) });
+			if (const auto it = m_regulars.find(sh.id); it != m_regulars.end() && !sh.home) {
+				const auto& r = it->second;
+				std::string v = r.crew.empty() && r.pilot ? std::string("Pilot") : std::to_string(r.crew.size());
+				if (r.pilot && !r.crew.empty()) v += T(" + Pilot", " + pilot");
+				p.facts.push_back({ T("Stammcrew", "Regulars"), v });
+			}
 			bool has[kRoleCount] = {};
 			for (const auto& m : m_crew)
 				if (!m.dead && m.ship == sh.id)

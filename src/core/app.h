@@ -198,6 +198,15 @@ namespace Fleet
 		std::map<uint32_t, int>  m_distance;   // ship -> metres (set through Fleet Link)
 		std::map<uint32_t, int>  m_directive;  // ship -> Directive
 		std::map<uint32_t, std::string> m_picture;  // ship -> photo path
+		std::map<uint32_t, int>  m_member;     // ship -> 1 added to / 0 taken out of the active fleet through Fleet Link
+		struct Regulars
+		{
+			uint32_t              pilot = 0;
+			std::vector<uint32_t> crew;
+		};
+		std::map<uint32_t, Regulars> m_regulars;  // ship -> its regular crew, kept when it leaves the fleet
+		uint32_t                     m_restore = 0;  // the ship whose regular crew goes back aboard next
+		void                         RestoreRegulars();
 
 		std::vector<std::string>        m_photos;  // the phone's photos, newest first
 		std::map<std::string, Image>    m_images;  // decoded pictures (empty: unreadable)
