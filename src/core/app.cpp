@@ -1139,9 +1139,16 @@ namespace Fleet
 			const float s = ref / 737.0f, pad = ref * 0.05f, gap = 8 * s;
 			const float colW = std::max(130 * s, (float(w) - 2 * pad - gap * 3) / 3.5f);
 			const int   fit = std::max(1, int((float(w) - 2 * pad - colW - gap) / (colW + gap)));
+			const int was = m_first;
 			if (m_col >= 1) {
 				if (m_col - 1 < m_first) m_first = m_col - 1;
 				if (m_col - 1 >= m_first + fit) m_first = m_col - fit;
+			}
+			// a soft slide to the new columns
+			if (m_first != was) {
+				if (!m_sliding) m_scroll = float(was);
+				m_sliding = true;
+				m_host.SetTimer("slide", 30, true);
 			}
 			break;
 		}
@@ -1301,6 +1308,17 @@ namespace Fleet
 			}
 			if (ev.target == "fleetcheck") {
 				CheckFleetChange();
+				return 0;
+			}
+			if (ev.target == "slide") {
+				const float d = float(m_first) - m_scroll;
+				if (!m_shown || m_view != View::kBoard || std::fabs(d) < 0.03f) {
+					m_scroll = float(m_first);
+					m_sliding = false;
+					m_host.SetTimer("slide", 0, false);
+				} else
+					m_scroll += d * 0.35f;  // eases out over about a quarter second
+				if (m_shown) Redraw();
 				return 0;
 			}
 			if (!m_shown || m_view == View::kNoCharacter) return 0;
@@ -1847,6 +1865,7 @@ namespace Fleet
 			s.columns.push_back(col);
 		}
 		s.first = m_first;
+		s.scroll = m_sliding ? m_scroll : -1.0f;
 		s.col = m_col;
 		s.card = m_card;
 		s.menu = MenuScene();

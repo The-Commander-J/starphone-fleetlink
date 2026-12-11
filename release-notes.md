@@ -1,10 +1,10 @@
 StarPhone Fleet Link 0.1.0: Taktikkarte, Flotte und Crewboard auf dem StarPhone Pro Max.
 
 - Startseite mit Kacheln Taktikkarte, Flotte, Crewboard und Optionen
-- Taktikkarte in Echtzeit: Schiffe, Stationen und Fracht, Höhe über / unter dir, wer wen angreift, Schildwarnung
+- Taktikkarte in Echtzeit (bis 3 km): Schiffe, Stationen und Fracht, Höhe über / unter dir, wer wen angreift, Schildwarnung; ferne Kontakte mit Signalrauschen
 - Angriffsbefehle für die ganze Flotte oder einzelne Schiffe; neutrale Ziele nur mit deaktivierten Sicherheitsprotokollen
 - Frachtinhalt mit Gewicht und Wert
-- Flotte mit Pilot, Crew, Hülle und Schild; Crewboard nach Rollen mit Fähigkeiten als Sterne
+- Flotte mit Pilot, Crew, Hülle und Schild; Crewboard nach Rollen mit Fähigkeiten als Sterne, Spalten gleiten weich zur Seite
 - Fleet Commander: Distanz (150 bis 2500 m), Direktive für die ganze Flotte, Rückzug per GRV Sprung, Crew zuteilen und abziehen, Pilot einsetzen, Feuern; Distanz und Direktive werden aus dem Spiel gelesen
 - Schiffe über das Handy zur aktiven Flotte hinzufügen und entfernen, mit Stammcrew, die beim Zurückkommen wieder an Bord geht (auch die Crew, die beim ersten Hinzufügen schon an Bord ist)
 - Änderungen folgen dem Spielstand: was nach dem geladenen Speicherstand geändert wurde, gilt nach dem Laden nicht mehr

@@ -205,6 +205,7 @@ namespace Fleet
 		std::string         header, right;
 		std::vector<Column> columns;
 		int                 first = 0;  // the first column shown after the crew column
+		float               scroll = -1.0f;  // while sliding: the first column as a fraction (below 0: first)
 		int                 col = 0, card = 0;  // the selected card: column, index over all its cards
 		Menu                menu;
 		Skills              skills;

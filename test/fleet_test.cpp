@@ -438,6 +438,13 @@ namespace
 		Key(app, kRight);
 		Key(app, kRight);
 		Save(h, a_tag + "board_ships");
+		// the columns slide softly when the view moves on
+		if (h.timers.count("slide") && h.timers["slide"] == 30) {
+			app.OnEvent({ kTimer, "slide", 0, 0, "" });
+			Save(h, a_tag + "board_slide");
+			for (int i = 0; i < 40 && h.timers["slide"]; ++i) app.OnEvent({ kTimer, "slide", 0, 0, "" });
+			CHECK(h.timers["slide"] == 0);
+		} else std::printf("  (%s: the board did not scroll)\n", a_tag.c_str());
 		Key(app, kEnter);  // Starhawk: "pilot missing"
 		Save(h, a_tag + "board_pilot");
 		Key(app, kBack);

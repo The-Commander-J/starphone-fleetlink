@@ -667,7 +667,26 @@ namespace Fleet
 				p.fx = m.cx + k.x / d * (m.rx + 14 * s);
 				p.fy = m.cy - k.y / d * (m.ry + 8 * s);
 				p.ty = p.fy - std::clamp(k.z / std::max(1.0f, std::sqrt(k.x * k.x + k.y * k.y + k.z * k.z)) * m.ry, -m.ry, m.ry) * 0.3f;
-			} else m.Project(k.x, k.y, k.z, p.fx, p.fy, p.ty);
+			} else {
+				m.Project(k.x, k.y, k.z, p.fx, p.fy, p.ty);
+				// signal noise: far contacts and those on the rim jitter and drop out for a moment; near ones are clean
+				if (k.side != Side::kPlayer) {
+					const float r = std::sqrt(k.x * k.x + k.y * k.y) / std::max(1.0f, m.range);
+					float       n = std::clamp((r - 0.55f) / 0.43f, 0.0f, 1.0f);
+					if (k.id == v.sel) n *= 0.4f;  // the selected one stays readable
+					if (n > 0.0f) {
+						auto rnd = [&](uint32_t a_salt) {
+							uint32_t h = k.id * 2654435761u ^ uint32_t(v.blink / 2) * 40503u ^ a_salt * 97u;
+							h ^= h >> 15, h *= 2246822519u, h ^= h >> 13, h *= 3266489917u, h ^= h >> 16;
+							return float(h & 0xFFFF) / 65535.0f;
+						};
+						if (k.id != v.sel && rnd(1) < 0.12f * n) continue;  // gone for a moment
+						const float jx = (rnd(2) - 0.5f) * 5.0f * s * n, jy = (rnd(3) - 0.5f) * 3.0f * s * n;
+						const float tear = rnd(4) < 0.07f * n ? (rnd(5) < 0.5f ? -7.0f : 7.0f) * s : 0.0f;  // a jump sideways
+						p.fx += jx + tear, p.fy += jy, p.ty += jy;
+					}
+				}
+			}
 			pts.push_back(p);
 		}
 		std::sort(pts.begin(), pts.end(), [](const P& a, const P& b) { return a.fy < b.fy; });  // far ones first
@@ -879,12 +898,21 @@ namespace Fleet
 		const int gap = int(8 * s);
 		const int colW = std::max(int(130 * s), int(float(W - 2 * g.pad - gap * 3) / 3.5f));
 		// the crew column, then the ships from v.first; the last one shown may be cut (more to the right)
+		// while sliding (v.scroll) the ship columns move by a fraction of a column, under a fixed crew column
+		const float      sc = v.scroll >= 0.0f ? v.scroll : float(v.first);
+		const int        i0 = int(std::floor(sc));
+		const int        shipX = g.pad + colW + gap, shipX0 = shipX - int((sc - float(i0)) * float(colW + gap));
 		std::vector<int> order;
 		if (!v.columns.empty()) order.push_back(0);
-		for (int i = std::max(1, v.first + 1); i < int(v.columns.size()); ++i) order.push_back(i);
-		int x = g.pad;
-		int selX = -1, selY = -1, selW = 0, selH = 0;
+		for (int i = std::max(1, i0 + 1); i < int(v.columns.size()); ++i) order.push_back(i);
+		int  x = g.pad;
+		int  selX = -1, selY = -1, selW = 0, selH = 0;
+		bool selShip = false;
 		for (const int ci : order) {
+			if (ci > 0 && ci == order[std::min<std::size_t>(1, order.size() - 1)]) {
+				x = shipX0;
+				c.ClipX(shipX, W);
+			}
 			if (x >= W - g.pad) break;
 			const Column& col = v.columns[std::size_t(ci)];
 			const int     w = std::min(colW, W - g.pad - x);
@@ -950,7 +978,7 @@ namespace Fleet
 						c.Text(tx, y + int(5 * s), c.Fit(cd.name, 14.0f * s, cx + cwid - tx - 4), 14.0f * s, kInk);
 						c.Text(cx + int(10 * s), y + int(23 * s), c.Fit(cd.sub, 11.0f * s, cwid - int(14 * s)), 11.0f * s, kDim);
 					}
-					if (sel) selX = cx, selY = std::max(y, listTop), selW = cwid, selH = std::min(ch, y + ch - selY);
+					if (sel) selX = cx, selY = std::max(y, listTop), selW = cwid, selH = std::min(ch, y + ch - selY), selShip = ci > 0;
 					y += ch + int(5 * s);
 					++idx;
 				}
@@ -958,7 +986,12 @@ namespace Fleet
 			c.NoClip();
 			x += w + gap;
 		}
-		if (selX >= 0 && !v.menu.open && !v.skills.open) c.Frame(selX - 2, selY - 2, selW + 4, selH + 4, std::max(2, int(2.5f * s)), kInk);
+		c.NoClipX();
+		if (selX >= 0 && !v.menu.open && !v.skills.open) {
+			if (selShip) c.ClipX(shipX - 3, W);
+			c.Frame(selX - 2, selY - 2, selW + 4, selH + 4, std::max(2, int(2.5f * s)), kInk);
+			c.NoClipX();
+		}
 		if (v.menu.open || v.skills.open) {
 			Shade(c, 0, g.headerBottom, W, g.promptTop - g.headerBottom);
 			if (selX >= 0) c.Frame(selX - 2, selY - 2, selW + 4, selH + 4, 2, kLine);

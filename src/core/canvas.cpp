@@ -124,7 +124,7 @@ namespace Fleet
 
 	void Canvas::Blend(int x, int y, Rgb c, float a)
 	{
-		if (x < 0 || y < 0 || x >= m_img.w || y >= m_img.h || y < m_clipY0 || y >= m_clipY1 || a <= 0.0f) return;
+		if (x < 0 || y < 0 || x >= m_img.w || y >= m_img.h || y < m_clipY0 || y >= m_clipY1 || x < m_clipX0 || x >= m_clipX1 || a <= 0.0f) return;
 		auto* p = &m_img.rgba[(std::size_t(y) * std::size_t(m_img.w) + std::size_t(x)) * 4];
 		if (a >= 1.0f) {
 			p[0] = c.r, p[1] = c.g, p[2] = c.b;
@@ -140,6 +140,18 @@ namespace Fleet
 	{
 		m_clipY0 = std::max(0, a_y0);
 		m_clipY1 = std::min(m_img.h, a_y1);
+	}
+
+	void Canvas::ClipX(int a_x0, int a_x1)
+	{
+		m_clipX0 = std::max(0, a_x0);
+		m_clipX1 = std::min(m_img.w, a_x1);
+	}
+
+	void Canvas::NoClipX()
+	{
+		m_clipX0 = 0;
+		m_clipX1 = m_img.w;
 	}
 
 	void Canvas::NoClip()

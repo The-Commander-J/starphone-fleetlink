@@ -44,6 +44,9 @@ namespace Fleet
 		// later drawing only touches rows a_y0 .. a_y1 - 1
 		void Clip(int a_y0, int a_y1);
 		void NoClip();
+		// and only columns a_x0 .. a_x1 - 1 (NoClip keeps it; NoClipX ends it)
+		void ClipX(int a_x0, int a_x1);
+		void NoClipX();
 
 		void VGradient(int x, int y, int w, int h, Rgb a_top, Rgb a_bottom);
 		void Fill(int x, int y, int w, int h, Rgb a_c, float a_alpha = 1.0f);
@@ -68,6 +71,6 @@ namespace Fleet
 		void Blend(int x, int y, Rgb c, float a);
 
 		Image m_img;
-		int   m_clipY0 = 0, m_clipY1 = 1 << 30;
+		int   m_clipY0 = 0, m_clipY1 = 1 << 30, m_clipX0 = 0, m_clipX1 = 1 << 30;
 	};
 }

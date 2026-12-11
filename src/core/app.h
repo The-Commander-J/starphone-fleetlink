@@ -243,6 +243,8 @@ namespace Fleet
 		int m_fleetSel = 0, m_fleetField = -1;
 		// the board
 		int m_col = 0, m_card = 0, m_first = 0;
+		float m_scroll = 0.0f;  // the crew board's columns on screen, sliding towards m_first
+		bool  m_sliding = false;
 		bool m_skills = false;
 		uint32_t m_skillsId = 0;
 		// options
