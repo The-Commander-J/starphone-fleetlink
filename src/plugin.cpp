@@ -195,6 +195,25 @@ namespace
 
 	// ---- the tactical map ----
 
+	// a fault in the game's data (a wrong offset in this game version) ends the step instead of the game; the log names it
+	void LogFault(const char* a_step, std::uint32_t a_id)
+	{
+		static int n = 0;
+		if (n < 20) ++n, REX::ERROR("{}: fault while reading {:08X}, skipped", a_step, a_id);
+	}
+
+	template <class F>
+	bool Guard(const char* a_step, std::uint32_t a_id, F& a_f)
+	{
+		__try {
+			a_f();
+			return true;
+		} __except (1) {
+			LogFault(a_step, a_id);
+			return false;
+		}
+	}
+
 	bool GameSpace(const Fleet::Config& a_config, bool a_cargo, Fleet::SpaceView& a_out)
 	{
 		a_out = {};
@@ -231,25 +250,31 @@ namespace
 		const auto angle = ship->GetAngle();
 		static std::set<std::uint32_t> loggedTypes;
 
+		static int breadcrumbs = 120;  // the first references in space go to the log, so a crash shows where
 		ship->parentCell->ForEachReference([&](const RE::NiPointer<RE::TESObjectREFR>& a_ptr) {
 			RE::TESObjectREFR* r = a_ptr.get();
-			if (!r || r->IsDeleted() || r->IsDisabled()) return RE::BSContainer::ForEachResult::kContinue;
+			if (!r) return RE::BSContainer::ForEachResult::kContinue;
+			const std::uint32_t rid = r->GetFormID();
+			if (breadcrumbs > 0) --breadcrumbs, REX::INFO("map: reading {:08X}", rid);
+			Fleet::Contact c;
+			bool           keep = false;
+			auto           body = [&]() {
+			if (r->IsDeleted() || r->IsDisabled()) return;
 			const auto  p = r->GetPosition();
 			const float dx = p.x - origin.x, dy = p.y - origin.y, dz = p.z - origin.z;
 			const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-			if (r != ship && dist > 30000.0f) return RE::BSContainer::ForEachResult::kContinue;  // beyond any map range
-			Fleet::Contact c;
-			c.id = r->GetFormID();
+			if (r != ship && dist > 30000.0f) return;  // beyond any map range
+			c.id = rid;
 			c.name = RefName(r);
 			Fleet::ToShipFrame(dx, dy, dz, angle.x, angle.y, angle.z, c.x, c.y, c.z);
 			const auto* rbase = r->GetBaseObject().get();
 			const bool  shipRef = r->IsActor() || (rbase && rbase->GetFormType() == RE::FormType::kGBFM);  // ships: generic base forms
 			if (shipRef) {
-				if (RE::Actor* a = AsActor(r); a && a->IsDead()) return RE::BSContainer::ForEachResult::kContinue;
+				if (RE::Actor* a = AsActor(r); a && a->IsDead()) return;
 				c.kind = a_config.IsStationName(c.name) ? Fleet::Kind::kStation : Fleet::Kind::kShip;
 				c.hull = Share(r, health);
 				c.shield = Share(r, shield);
-				if (c.hull == 0) return RE::BSContainer::ForEachResult::kContinue;  // a wreck
+				if (c.hull == 0) return;  // a wreck
 				RE::Actor* pilot = r == ship ? nullptr : r->GetSpaceshipPilot();
 				// the ship's fight is its pilot's (the ship itself is no actor)
 				RE::Actor* brain = AsActor(r) ? AsActor(r) : pilot;
@@ -278,7 +303,7 @@ namespace
 					if (loggedTypes.insert(std::uint32_t(type)).second && loggedTypes.size() < 40)
 						REX::INFO("map: reference {:08X} '{}' base {:08X} type {:02X} at {:.0f} m not shown", c.id, c.name,
 							base ? base->GetFormID() : 0, std::uint32_t(type), dist);
-					return RE::BSContainer::ForEachResult::kContinue;
+					return;
 				}
 				if (c.name.empty()) c.name = FormName(const_cast<RE::TESBoundObject*>(base));
 				c.kind = Fleet::Kind::kCargo;
@@ -301,7 +326,9 @@ namespace
 					c.value = value;
 				}
 			}
-			a_out.contacts.push_back(std::move(c));
+			keep = true;
+			};
+			if (Guard("map", rid, body) && keep) a_out.contacts.push_back(std::move(c));
 			return RE::BSContainer::ForEachResult::kContinue;
 		});
 
