@@ -250,7 +250,10 @@ namespace
 				if (!form || *reinterpret_cast<const std::uint32_t*>(e) != form->GetFormID()) continue;
 				const auto type = form->GetFormType();
 				if (type != RE::FormType::kREFR && type != RE::FormType::kACHR) continue;
-				if (static_cast<const RE::TESObjectREFR*>(form)->parentCell == a_cell) sc.building.push_back(form->GetFormID());
+				auto*       ref = const_cast<RE::TESObjectREFR*>(static_cast<const RE::TESObjectREFR*>(form));
+				const auto* base = ref->GetBaseObject().get();
+				// ships (generic base forms) anywhere count too: in orbit the other ships are not in the cell of ours
+				if (ref->parentCell == a_cell || (base && base->GetFormType() == RE::FormType::kGBFM)) sc.building.push_back(form->GetFormID());
 			}
 		};
 		const bool ok = Guard("cell scan", 0, walk);
@@ -260,7 +263,22 @@ namespace
 			sc.done.swap(sc.building);
 			sc.building.clear();
 			sc.at = 0;
-			REX::INFO("map: cell {:08X} holds {} references (from the form table)", a_cell->GetFormID(), sc.done.size());
+			REX::INFO("map: cell {:08X}: {} references in it or ships anywhere (from the form table)", a_cell->GetFormID(), sc.done.size());
+			// for the log: where the ships are
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* own = player ? player->GetSpaceship() : nullptr;
+			int   n = 0;
+			for (const auto id : sc.done) {
+				auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+				if (!r || !own || n >= 40) continue;
+				auto line = [&]() {
+					const auto  a = r->GetPosition(), b = own->GetPosition();
+					const float d = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+					REX::INFO("  {:08X} '{}' cell {:08X} {:.0f} m in space {} disabled {}", id, RefName(r), r->parentCell ? r->parentCell->GetFormID() : 0, d,
+						int(r->IsInSpace(false)), int(r->IsDisabled()));
+				};
+				if (Guard("ship log", id, line)) ++n;
+			}
 		}
 	}
 
@@ -306,8 +324,11 @@ namespace
 		ScanCell(ship->parentCell);
 		for (const auto* list : { &g_cellScan.done, &g_cellScan.building })
 			for (const auto id : *list)
-				if (auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(id); r && r->parentCell == ship->parentCell && seen.insert(r).second)
-					refs.push_back(r);
+				if (auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(id); r && r->parentCell && !seen.count(r)) {
+					bool in = r->parentCell == ship->parentCell;
+					auto check = [&]() { in = in || r->IsInSpace(false); };
+					if (Guard("in space", id, check) && in && seen.insert(r).second) refs.push_back(r);
+				}
 		if (auto* lists = RE::ProcessLists::GetSingleton())
 			for (const auto& h : lists->highActorHandles) {
 				const auto ptr = h.get();
