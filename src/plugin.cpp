@@ -2,8 +2,8 @@
 // connects the phone and the game to the Fleet Link core (src/core/app.h).
 //
 // The game side (first build, to be checked in the game; the log says what was found):
-//   - the tactical map: the ships of the actors in the high process list that are in the cell of the player's ship
-//     (reading the cell's own reference list hung the game); a name from [status] stations makes one a station. Positions are turned into
+//   - the tactical map: the references in the cell of the player's ship, found in the game's form table
+//     (the cell's own list does not fit this game version), and the ships of running actors; a name from [status] stations makes one a station. Positions are turned into
 //     the frame of the player's ship. Hull = the health value, shield = [status] shield_av (both as a share of the
 //     maximum). A ship's target is its AI process target.
 //   - hostility: a ship whose target is the player's ship or an escort (kept while it is around).
@@ -214,6 +214,56 @@ namespace
 		}
 	}
 
+	// the references in the cell of the player's ship, from the game's table of all forms (the cell's own list does not
+	// fit this game version). The table is walked in slices, a full round in about 8 refreshes; a new cell is walked
+	// at once.
+	struct CellScan
+	{
+		const RE::TESObjectCELL*   cell = nullptr;
+		std::uint64_t              at = 0;
+		std::vector<std::uint32_t> building, done;
+	};
+	CellScan g_cellScan;
+
+	void ScanCell(const RE::TESObjectCELL* a_cell)
+	{
+		auto* map = *reinterpret_cast<std::uint8_t**>(kAllForms.address());
+		if (!map || !a_cell) return;
+		auto&      sc = g_cellScan;
+		const bool fresh = sc.cell != a_cell;
+		if (fresh) sc = CellScan{ a_cell };
+		auto* lock = reinterpret_cast<RE::BSReadWriteLock*>(map + 0x30);
+		lock->LockRead();
+		const auto* entries = *reinterpret_cast<const std::uint8_t* const*>(map + 0x10);
+		const auto  capacity = std::min<std::uint64_t>(*reinterpret_cast<const std::uint64_t*>(map + 0x18), 1ull << 26);
+		if (sc.at >= capacity) {
+			sc.done.swap(sc.building);
+			sc.building.clear();
+			sc.at = 0;
+		}
+		const std::uint64_t end = fresh ? capacity : std::min(capacity, sc.at + capacity / 8 + 1);
+		auto                walk = [&]() {
+			for (std::uint64_t i = sc.at; entries && i < end; ++i) {
+				const auto* e = entries + i * 0x18;
+				if (*reinterpret_cast<const std::int32_t*>(e + 0x10) == -1) continue;
+				const auto* form = *reinterpret_cast<const RE::TESForm* const*>(e + 8);
+				if (!form || *reinterpret_cast<const std::uint32_t*>(e) != form->GetFormID()) continue;
+				const auto type = form->GetFormType();
+				if (type != RE::FormType::kREFR && type != RE::FormType::kACHR) continue;
+				if (static_cast<const RE::TESObjectREFR*>(form)->parentCell == a_cell) sc.building.push_back(form->GetFormID());
+			}
+		};
+		const bool ok = Guard("cell scan", 0, walk);
+		lock->UnlockRead();
+		sc.at = ok ? end : capacity;
+		if (fresh) {
+			sc.done.swap(sc.building);
+			sc.building.clear();
+			sc.at = 0;
+			REX::INFO("map: cell {:08X} holds {} references (from the form table)", a_cell->GetFormID(), sc.done.size());
+		}
+	}
+
 	bool GameSpace(const Fleet::Config& a_config, bool a_cargo, Fleet::SpaceView& a_out)
 	{
 		a_out = {};
@@ -250,35 +300,14 @@ namespace
 		const auto angle = ship->GetAngle();
 		static std::set<std::uint32_t> loggedTypes;
 
-		// what is around: the cell's reference list, read without its lock (taking the lock hung the game in orbit:
-		// CommonLibSF's lock offset does not fit this game version). Each entry must point back to the cell, else the
-		// list is not used. Plus the ships of the actors the game is running (pilots and crews).
+		// what is around: the references of the cell from the form table, plus the ships of the actors the game runs
 		std::vector<RE::TESObjectREFR*> refs{ ship };
 		std::set<RE::TESObjectREFR*>    seen{ ship };
-		{
-			RE::TESObjectCELL* cell = ship->parentCell;
-			std::vector<RE::TESObjectREFR*> found;
-			std::size_t                     total = 0, valid = 0;
-			auto                            read = [&]() {
-				const auto& list = cell->references;
-				total = list.size();
-				if (total > 20000) return;
-				for (std::size_t i = 0; i < total; ++i) {
-					RE::TESObjectREFR* r = list[i].get();
-					if (!r) continue;
-					if (r->parentCell != cell) continue;
-					++valid;
-					found.push_back(r);
-				}
-			};
-			const bool ok = Guard("cell list", cell->GetFormID(), read);
-			static std::string logged;
-			const std::string  state = std::format("map: cell {:08X} list {} entries, {} in the cell{}", cell->GetFormID(), total, valid, ok ? "" : " (fault)");
-			if (state != logged && logged.size() < 4000) REX::INFO("{}", state), logged += state;
-			if (ok && valid > 0 && valid * 2 >= total)
-				for (auto* r : found)
-					if (seen.insert(r).second) refs.push_back(r);
-		}
+		ScanCell(ship->parentCell);
+		for (const auto* list : { &g_cellScan.done, &g_cellScan.building })
+			for (const auto id : *list)
+				if (auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(id); r && r->parentCell == ship->parentCell && seen.insert(r).second)
+					refs.push_back(r);
 		if (auto* lists = RE::ProcessLists::GetSingleton())
 			for (const auto& h : lists->highActorHandles) {
 				const auto ptr = h.get();
@@ -290,7 +319,7 @@ namespace
 				if (s->parentCell != ship->parentCell) continue;
 				refs.push_back(s);
 			}
-		static int breadcrumbs = 80;  // the first ships in space go to the log, so a crash shows where
+		static int breadcrumbs = 80;  // the first references in space go to the log, so a crash shows where
 		for (RE::TESObjectREFR* r : refs) {
 			const std::uint32_t rid = r->GetFormID();
 			if (breadcrumbs > 0) --breadcrumbs, REX::INFO("map: reading {:08X}", rid);
