@@ -25,7 +25,8 @@ gedacht für die Zusammenarbeit mit **Fleet Commander** von korodic (Begleitschi
   Im Detailfeld steht oben das Bild des Schiffs: anwählen, Enter öffnet ein Album der Fotos aus der Kamera des
   Handys (vorne „Kein Bild“), Enter auf einem Bild zeigt es groß (←→ blättert), Enter übernimmt es (pro Charakter
   gespeichert).
-  Darunter Distanz, Direktive und Inventar. Den GRV Sprung gibt es nur auf der Taktikkarte.
+  Darunter Distanz und Direktive. Den GRV Sprung gibt es nur auf der Taktikkarte. ← vom Bild führt zurück zur Liste.
+  Ein Schiffsinventar gibt es vorerst nicht (Schiffe sind im Spiel keine Akteure).
 - **Crewboard**: Spalte *Crew* (ohne Schiff), dann jedes Schiff. Nach Rolle gegliedert (Piloten, Waffen, Schilde,
   Technik, Weitere), Piloten grün, „Pilot fehlt“ gelb, „+ n frei“ zum direkten Besetzen. Enter auf einem
   Crewmitglied: stationieren / vom Schiff nehmen, Als Pilot einsetzen, Fähigkeiten (Sterne), Entlassen.

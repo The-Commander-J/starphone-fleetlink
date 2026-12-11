@@ -575,8 +575,9 @@ namespace Fleet
 	// above the bars, not a field of its own)
 	std::vector<int> App::FieldKinds(const ShipInfo& a_ship, bool a_map) const
 	{
-		if (a_map) return a_ship.home ? std::vector<int>{ 2 } : std::vector<int>{ 0, 1, 2, 3 };
-		return a_ship.home ? std::vector<int>{ 5, 2 } : std::vector<int>{ 5, 0, 1, 2 };
+		// (the ship inventory (2) is left out: ships are no actors, and no known way opens another ship's cargo)
+		if (a_map) return a_ship.home ? std::vector<int>{} : std::vector<int>{ 0, 1, 3 };
+		return a_ship.home ? std::vector<int>{ 5 } : std::vector<int>{ 5, 0, 1 };
 	}
 
 	std::vector<Field> App::ShipFields(const ShipInfo& a_ship, bool a_map) const
@@ -786,7 +787,8 @@ namespace Fleet
 		if (m_pick) return PickerKey(a_key);
 		const int       fields = int(FieldKinds(ship, false).size());
 		if (m_fleetField >= 0) {
-			if (a_key == kBack) m_fleetField = -1;
+			// left from the picture goes back to the list (on distance / directive left / right change the value)
+			if (a_key == kBack || (a_key == kLeft && m_fleetField == 0)) m_fleetField = -1;
 			else if (a_key == kUp || a_key == kDown) m_fleetField = std::clamp(m_fleetField + (a_key == kDown ? 1 : -1), 0, fields - 1);
 			else return ShipFieldKey(ship, a_key, false);
 			m_host.Sound("move");

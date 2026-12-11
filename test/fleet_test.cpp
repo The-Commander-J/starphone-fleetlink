@@ -379,7 +379,7 @@ namespace
 		Save(h, a_tag + "fleet_large");
 		Key(app, kEnter);  // take it
 		CHECK(h.store[kCharacter]["fleet"].find("Photo_0001.png") != std::string::npos);
-		Key(app, kBack);
+		Key(app, kLeft);  // from the picture back to the list
 		Save(h, a_tag + "fleet_picture");
 		Key(app, kBack);
 
