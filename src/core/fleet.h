@@ -132,7 +132,7 @@ namespace Fleet
 	enum class Cmd { kAttack, kJump, kDistance, kDirective, kAssign, kUnassign, kPilot, kFire, kInventory, kFleetAdd, kFleetRemove, kCount };
 	const char* CmdKey(Cmd a_cmd);
 
-	inline constexpr int kConfigVersion = 3;
+	inline constexpr int kConfigVersion = 4;
 
 	struct Config
 	{
