@@ -2,8 +2,8 @@
 // connects the phone and the game to the Fleet Link core (src/core/app.h).
 //
 // The game side (first build, to be checked in the game; the log says what was found):
-//   - the tactical map: the references in the cell of the player's ship. Actors there are ships (in Starfield ships are
-//     actors); a name from [status] stations makes one a station; containers are cargo. Positions are turned into
+//   - the tactical map: the ships of the actors in the high process list that are in the cell of the player's ship
+//     (reading the cell's own reference list hung the game); a name from [status] stations makes one a station. Positions are turned into
 //     the frame of the player's ship. Hull = the health value, shield = [status] shield_av (both as a share of the
 //     maximum). A ship's target is its AI process target.
 //   - hostility: a ship whose target is the player's ship or an escort (kept while it is around).
@@ -250,10 +250,26 @@ namespace
 		const auto angle = ship->GetAngle();
 		static std::set<std::uint32_t> loggedTypes;
 
-		static int breadcrumbs = 120;  // the first references in space go to the log, so a crash shows where
-		ship->parentCell->ForEachReference([&](const RE::NiPointer<RE::TESObjectREFR>& a_ptr) {
-			RE::TESObjectREFR* r = a_ptr.get();
-			if (!r) return RE::BSContainer::ForEachResult::kContinue;
+		// the ships around: those of the actors the game is running (pilots and crews). Walking the cell's own list
+		// hung the game in orbit (its layout in this game version is not the one CommonLibSF knows), so it is not used;
+		// cargo pods and stations without people are therefore not found yet.
+		std::vector<RE::TESObjectREFR*> refs{ ship };
+		{
+			std::set<RE::TESObjectREFR*> seen{ ship };
+			if (auto* lists = RE::ProcessLists::GetSingleton())
+				for (const auto& h : lists->highActorHandles) {
+					const auto ptr = h.get();
+					RE::Actor* a = ptr.get();
+					if (!a || a == player || a->IsDeleted()) continue;
+					RE::TESObjectREFR* s = nullptr;
+					auto               get = [&]() { s = a->GetSpaceship(); };
+					if (!Guard("ship of actor", a->GetFormID(), get) || !s || !seen.insert(s).second) continue;
+					if (s->parentCell != ship->parentCell) continue;
+					refs.push_back(s);
+				}
+		}
+		static int breadcrumbs = 60;  // the first ships in space go to the log, so a crash shows where
+		for (RE::TESObjectREFR* r : refs) {
 			const std::uint32_t rid = r->GetFormID();
 			if (breadcrumbs > 0) --breadcrumbs, REX::INFO("map: reading {:08X}", rid);
 			Fleet::Contact c;
@@ -329,8 +345,7 @@ namespace
 			keep = true;
 			};
 			if (Guard("map", rid, body) && keep) a_out.contacts.push_back(std::move(c));
-			return RE::BSContainer::ForEachResult::kContinue;
-		});
+		}
 
 		// hostile: attacking us or an escort (and stays so while it is around)
 		std::set<std::uint32_t> ours;

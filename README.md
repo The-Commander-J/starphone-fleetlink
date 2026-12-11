@@ -62,8 +62,9 @@ aus dem Spiel, sodass Änderungen am Terminal von Fleet Commander auch im Handy 
 
 ## Was das Plugin im Spiel liest (erster Stand, im Spiel zu prüfen)
 
-- Kontakte: die Referenzen in der Zelle deines Schiffs. Akteure sind Schiffe, Behälter sind Fracht. Planeten werden
-  noch nicht gefunden; das Log nennt, was sonst im All liegt.
+- Kontakte: die Schiffe der Piloten und Crews, die das Spiel gerade berechnet, in derselben Zelle wie dein Schiff.
+  Frachtkapseln und unbemannte Stationen werden dadurch noch nicht gefunden (die Zellenliste des Spiels ließ das
+  Spiel im Orbit hängen).
 - Feindlich: wer dein Schiff oder ein Begleitschiff angreift (Ziel aus der KI des Schiffs).
 - Flotte: Schiffe mit angeheuerter Crew als Pilot, das Heimatschiff und Schiffe mit deiner Crew in der Crewliste.
 - Crew: Mitglieder der CurrentCrewFaction, Fähigkeiten aus ihren Perks mit Rang.
