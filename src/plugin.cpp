@@ -250,25 +250,47 @@ namespace
 		const auto angle = ship->GetAngle();
 		static std::set<std::uint32_t> loggedTypes;
 
-		// the ships around: those of the actors the game is running (pilots and crews). Walking the cell's own list
-		// hung the game in orbit (its layout in this game version is not the one CommonLibSF knows), so it is not used;
-		// cargo pods and stations without people are therefore not found yet.
+		// what is around: the cell's reference list, read without its lock (taking the lock hung the game in orbit:
+		// CommonLibSF's lock offset does not fit this game version). Each entry must point back to the cell, else the
+		// list is not used. Plus the ships of the actors the game is running (pilots and crews).
 		std::vector<RE::TESObjectREFR*> refs{ ship };
+		std::set<RE::TESObjectREFR*>    seen{ ship };
 		{
-			std::set<RE::TESObjectREFR*> seen{ ship };
-			if (auto* lists = RE::ProcessLists::GetSingleton())
-				for (const auto& h : lists->highActorHandles) {
-					const auto ptr = h.get();
-					RE::Actor* a = ptr.get();
-					if (!a || a == player || a->IsDeleted()) continue;
-					RE::TESObjectREFR* s = nullptr;
-					auto               get = [&]() { s = a->GetSpaceship(); };
-					if (!Guard("ship of actor", a->GetFormID(), get) || !s || !seen.insert(s).second) continue;
-					if (s->parentCell != ship->parentCell) continue;
-					refs.push_back(s);
+			RE::TESObjectCELL* cell = ship->parentCell;
+			std::vector<RE::TESObjectREFR*> found;
+			std::size_t                     total = 0, valid = 0;
+			auto                            read = [&]() {
+				const auto& list = cell->references;
+				total = list.size();
+				if (total > 20000) return;
+				for (std::size_t i = 0; i < total; ++i) {
+					RE::TESObjectREFR* r = list[i].get();
+					if (!r) continue;
+					if (r->parentCell != cell) continue;
+					++valid;
+					found.push_back(r);
 				}
+			};
+			const bool ok = Guard("cell list", cell->GetFormID(), read);
+			static std::string logged;
+			const std::string  state = std::format("map: cell {:08X} list {} entries, {} in the cell{}", cell->GetFormID(), total, valid, ok ? "" : " (fault)");
+			if (state != logged && logged.size() < 4000) REX::INFO("{}", state), logged += state;
+			if (ok && valid > 0 && valid * 2 >= total)
+				for (auto* r : found)
+					if (seen.insert(r).second) refs.push_back(r);
 		}
-		static int breadcrumbs = 60;  // the first ships in space go to the log, so a crash shows where
+		if (auto* lists = RE::ProcessLists::GetSingleton())
+			for (const auto& h : lists->highActorHandles) {
+				const auto ptr = h.get();
+				RE::Actor* a = ptr.get();
+				if (!a || a == player || a->IsDeleted()) continue;
+				RE::TESObjectREFR* s = nullptr;
+				auto               get = [&]() { s = a->GetSpaceship(); };
+				if (!Guard("ship of actor", a->GetFormID(), get) || !s || !seen.insert(s).second) continue;
+				if (s->parentCell != ship->parentCell) continue;
+				refs.push_back(s);
+			}
+		static int breadcrumbs = 80;  // the first ships in space go to the log, so a crash shows where
 		for (RE::TESObjectREFR* r : refs) {
 			const std::uint32_t rid = r->GetFormID();
 			if (breadcrumbs > 0) --breadcrumbs, REX::INFO("map: reading {:08X}", rid);
