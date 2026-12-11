@@ -214,6 +214,18 @@ namespace
 		}
 	}
 
+	// whether the game has the reference's 3D loaded (it is around the player). Read from the reference's loaded data
+	// (TESObjectREFR + 0xB8, its first member the pointer, the 3D at +8); checked against the player's own ship.
+	bool Loaded(RE::TESObjectREFR* a_ref)
+	{
+		bool yes = false;
+		auto read = [&]() {
+			const auto* data = *reinterpret_cast<const std::uint8_t* const*>(reinterpret_cast<const std::uint8_t*>(a_ref) + 0xB8);
+			yes = data && *reinterpret_cast<void* const*>(data + 8) != nullptr;
+		};
+		return Guard("loaded", a_ref ? a_ref->GetFormID() : 0, read) && yes;
+	}
+
 	// the references in the cell of the player's ship, from the game's table of all forms (the cell's own list does not
 	// fit this game version). The table is walked in slices, a full round in about 8 refreshes; a new cell is walked
 	// at once.
@@ -268,14 +280,23 @@ namespace
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			auto* own = player ? player->GetSpaceship() : nullptr;
 			int   n = 0;
+			if (own) {
+				const auto o = own->GetPosition();
+				REX::INFO("  own ship loaded {} at {:.0f} {:.0f} {:.0f}", int(Loaded(own)), o.x, o.y, o.z);
+			}
+			// the loaded ones first: those are the ones around
+			std::stable_partition(sc.done.begin(), sc.done.end(), [](std::uint32_t a_id) {
+				auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id);
+				return r && Loaded(r);
+			});
 			for (const auto id : sc.done) {
 				auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
 				if (!r || !own || n >= 40) continue;
 				auto line = [&]() {
 					const auto  a = r->GetPosition(), b = own->GetPosition();
 					const float d = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
-					REX::INFO("  {:08X} '{}' cell {:08X} {:.0f} m in space {} disabled {}", id, RefName(r), r->parentCell ? r->parentCell->GetFormID() : 0, d,
-						int(r->IsInSpace(false)), int(r->IsDisabled()));
+					REX::INFO("  {:08X} '{}' cell {:08X} {:.0f} m in space {} disabled {} loaded {} at {:.0f} {:.0f} {:.0f}", id, RefName(r),
+						r->parentCell ? r->parentCell->GetFormID() : 0, d, int(r->IsInSpace(false)), int(r->IsDisabled()), int(Loaded(r)), a.x, a.y, a.z);
 				};
 				if (Guard("ship log", id, line)) ++n;
 			}
@@ -322,12 +343,13 @@ namespace
 		std::vector<RE::TESObjectREFR*> refs{ ship };
 		std::set<RE::TESObjectREFR*>    seen{ ship };
 		ScanCell(ship->parentCell);
+		const bool ownLoaded = Loaded(ship);  // else the loaded check does not fit this game version: our cell only
 		for (const auto* list : { &g_cellScan.done, &g_cellScan.building })
 			for (const auto id : *list)
 				if (auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(id); r && r->parentCell && !seen.count(r)) {
-					bool in = r->parentCell == ship->parentCell;
-					auto check = [&]() { in = in || r->IsInSpace(false); };
-					if (Guard("in space", id, check) && in && seen.insert(r).second) refs.push_back(r);
+					// around us: loaded by the game and not disabled ("in space" holds for ships all over the galaxy)
+					const bool in = r->parentCell == ship->parentCell || (ownLoaded && Loaded(r) && !r->IsDisabled());
+					if (in && seen.insert(r).second) refs.push_back(r);
 				}
 		if (auto* lists = RE::ProcessLists::GetSingleton())
 			for (const auto& h : lists->highActorHandles) {
@@ -541,12 +563,16 @@ namespace
 		for (const auto id : shipIds) {
 			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
 			if (!ref || ref->IsDeleted()) continue;
+			// each ship read on its own: a stored ship far away may fault (the log names the step)
 			Fleet::ShipInfo s;
+			const char*     step = "name";
+			auto            read = [&]() {
 			s.id = id;
 			s.name = RefName(ref);
 			if (s.name.empty() && g_escorts.count(id)) s.name = g_escorts[id];
 			s.home = id == g_home;
 			s.fleet = s.home || g_escorts.count(id) > 0;
+			step = "values";
 			{
 				s.hull = Share(ref, avs ? avs->health : nullptr);
 				s.shield = Share(ref, ValueInfo(g_shieldAv));
@@ -558,8 +584,10 @@ namespace
 					if (n > 0 && n < 64) s.crewMax = int(n);
 				}
 			}
+			step = "pilot";
 			if (!s.home)
 				if (RE::Actor* pilot = ref->GetSpaceshipPilot(); pilot && crew.count(pilot->GetFormID())) s.pilot = pilot->GetFormID();
+			step = "fleet commander";
 			if (!s.home) {
 				// Fleet Commander: the follow distance is a step on the ship (FC_AVIF_FollowDistance), the directive a
 				// global for the whole fleet (FC_GLOB_FleeCombat)
@@ -569,13 +597,17 @@ namespace
 				}
 				if (fleeCombat) s.directive = Fleet::Directive(std::clamp(int(std::lround(fleeCombat->GetValue())), 0, 2));
 			}
+			step = "where";
 			s.where = LocationName(ref);
-			a_ships.push_back(std::move(s));
+			};
+			if (Guard("ship", id, read)) a_ships.push_back(std::move(s));
+			else REX::ERROR("  (ship {:08X} '{}': step {})", id, s.name, step);
 		}
 
 		static bool loggedPerks = false;
 		for (const auto& [id, a] : crew) {
 			Fleet::CrewMember m;
+			auto              read = [&]() {
 			m.id = id;
 			m.name = RefName(a);
 			const auto it = shipOf.find(id);
@@ -601,7 +633,8 @@ namespace
 				REX::INFO("skills of {:08X} '{}':", id, m.name);
 				for (const auto& sk : m.skills) REX::INFO("  '{}' rank {}", sk.name, sk.rank);
 			}
-			a_crew.push_back(std::move(m));
+			};
+			if (Guard("crew", id, read)) a_crew.push_back(std::move(m));
 		}
 		static std::size_t logged = std::size_t(-1);
 		if (logged != a_ships.size() * 1000 + a_crew.size()) {
