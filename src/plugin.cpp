@@ -32,6 +32,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <format>
 #include <map>
 #include <mutex>
 #include <set>
@@ -210,7 +211,17 @@ namespace
 		if (!ship || !ship->parentCell) return true;
 		g_home = ship->GetFormID();
 		if (const auto w = LocationName(ship); !w.empty()) a_out.where = w;
-		if (ship->IsSpaceshipLanded() || ship->IsSpaceshipDocked()) return true;  // the map is for space; no combat badge on the ground
+		{
+			// the map is for space; no combat badge on the ground. Landed / docked come from the ship, "in space"
+			// from the game's own check (the first test in orbit was taken for landed)
+			const bool landed = ship->IsSpaceshipLanded(), docked = ship->IsSpaceshipDocked();
+			const bool space = ship->IsInSpace(false), playerSpace = player->IsInSpace(false);
+			static std::string logged;
+			const std::string  state = std::format("ship {:08X} cell {:08X} landed {} docked {} in space {} (player {}) where '{}' (player '{}')",
+				 g_home, ship->parentCell->GetFormID(), int(landed), int(docked), int(space), int(playerSpace), a_out.where, LocationName(player));
+			if (state != logged) REX::INFO("{}", state), logged = state;
+			if (docked || (!space && !playerSpace && landed)) return true;
+		}
 		a_out.inSpace = true;
 
 		auto*      avs = RE::ActorValue::GetSingleton();

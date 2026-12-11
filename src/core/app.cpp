@@ -1079,6 +1079,7 @@ namespace Fleet
 			}
 			if (m_tile == 0) {
 				if (!m_space.inSpace) {
+					m_host.Log("map: not in space (where '" + m_space.where + "')");
 					m_host.Sound("back");
 					return 1;
 				}
