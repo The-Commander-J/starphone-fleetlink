@@ -85,6 +85,8 @@ namespace Fleet
 		View                           CurrentView() const { return m_view; }
 		const SpaceView&               Space() const { return m_space; }
 		const std::vector<ShipInfo>&   Ships() const { return m_ships; }
+		int                            DistanceOf(uint32_t a_ship) const;  // Fleet Commander's follow distance, metres
+		Directive                      DirectiveOf(uint32_t a_ship) const;
 		const std::vector<CrewMember>& Crew() const { return m_crew; }
 		const Settings&                CurrentSettings() const { return m_settings; }
 		const Config&                  CurrentConfig() const { return m_config; }
@@ -113,8 +115,6 @@ namespace Fleet
 		int                         FieldKey(int a_key);
 
 		// a ship's settings that only Fleet Commander knows: remembered here (per character) after a command
-		int       DistanceOf(uint32_t a_ship) const;  // metres
-		Directive DirectiveOf(uint32_t a_ship) const;
 
 		// ---- menus ----
 		enum class Act { kNone, kAttackAll, kAttack, kAssign, kUnassign, kPilot, kSkills, kFire, kInventory, kJump };

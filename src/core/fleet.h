@@ -97,8 +97,9 @@ namespace Fleet
 		int         crewMax = -1;    // crew stations (-1 unknown)
 		uint32_t    pilot = 0;       // the crew member flying it (home ship: the player, 0)
 		float       hull = -1, shield = -1;
-		float       distance = -1;   // follow distance in metres (-1 unknown)
-		Directive   directive = Directive::kUnknown;
+		float       distance = -1;   // how far it is from the player's ship (-1 unknown)
+		int         follow = -1;     // Fleet Commander's follow distance in metres (-1 unknown)
+		Directive   directive = Directive::kUnknown;  // Fleet Commander's directive (fleet-wide there)
 		std::string where;
 	};
 
@@ -119,16 +120,19 @@ namespace Fleet
 	std::string Hex8(uint32_t a_id);
 	uint32_t    ParseHex(const std::string& a_text);  // 0 if none
 
-	// the follow distances offered (Fleet Commander: 150 to 2000 m)
-	inline constexpr int kDistances[] = { 150, 300, 500, 750, 1000, 1500, 2000 };
+	// the follow distances of Fleet Commander: its follow package reads the ship's value FC_AVIF_FollowDistance as an
+	// index into these (its terminal offers 150 to 2500 m)
+	inline constexpr int kDistances[] = { 150, 300, 450, 600, 750, 1000, 1250, 1500, 1750, 2000, 2500 };
+	int DistanceStep(int a_metres);  // the index of the nearest step
 
 	// ---- the commands: console lines in StarPhoneFleetLink.ini ----
 	//   {id} = the ship or crew member, {target} = the contact attacked, {ship} = the ship a crew member goes to,
-	//   {value} = the new distance (metres) or directive (0 jump at shields down, 1 jump at hull breach, 2 no retreat)
+	//   {value} = the new distance (metres) or directive (0 jump at shields down, 1 jump at hull breach, 2 no retreat),
+	//   {step} = the distance as Fleet Commander's index (0 = 150 m ... 10 = 2500 m)
 	enum class Cmd { kAttack, kJump, kDistance, kDirective, kAssign, kUnassign, kPilot, kFire, kInventory, kCount };
 	const char* CmdKey(Cmd a_cmd);
 
-	inline constexpr int kConfigVersion = 1;
+	inline constexpr int kConfigVersion = 2;
 
 	struct Config
 	{
@@ -144,7 +148,7 @@ namespace Fleet
 		struct Args
 		{
 			uint32_t id = 0, target = 0, ship = 0;
-			int      value = 0;
+			int      value = 0, step = 0;
 		};
 		std::vector<std::string> Lines(Cmd a_cmd, const Args& a_args) const;  // empty: not set up
 		bool                     Has(Cmd a_cmd) const;

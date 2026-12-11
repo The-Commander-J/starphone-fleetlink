@@ -129,6 +129,14 @@ namespace Fleet
 		}
 	}
 
+	int DistanceStep(int a_metres)
+	{
+		int best = 0;
+		for (int i = 1; i < int(std::size(kDistances)); ++i)
+			if (std::abs(kDistances[i] - a_metres) < std::abs(kDistances[best] - a_metres)) best = i;
+		return best;
+	}
+
 	Config Config::Defaults()
 	{
 		Config c;
@@ -148,14 +156,19 @@ namespace Fleet
 			   ";   {ship}   = das Schiff, auf das ein Crewmitglied kommt / the ship a crew member goes to\n"
 			   ";   {value}  = Distanz in Metern bzw. Direktive (0 Sprung bei Schildausfall, 1 Sprung bei Huellenbruch, 2 kein Rueckzug)\n"
 			   ";              distance in metres or directive (0 jump at shields down, 1 jump at hull breach, 2 no retreat)\n"
+			   ";   {step}   = Distanz als Stufe von Fleet Commander (0 = 150 m, 1 = 300, 2 = 450, 3 = 600, 4 = 750, 5 = 1000,\n"
+			   ";              6 = 1250, 7 = 1500, 8 = 1750, 9 = 2000, 10 = 2500) / the distance as Fleet Commander's step\n"
 			   ";   Mehrere Zeilen mit \" | \" trennen. {quest:EditorID} = Form-ID einer Quest, {global:EditorID} = Wert einer\n"
 			   ";   globalen Variable. \" || \" trennt Alternativen: die erste, deren Quests es gibt, gilt.\n"
 			   ";\n"
-			   ";   Die Funktionen von Fleet Commander (korodic) werden eingetragen, sobald ihre Namen bekannt sind.\n"
-			   ";   The functions of Fleet Commander (korodic) go here once their names are known.\n"
+			   ";   Fleet Commander (korodic): die Befehle rufen die Funktionen seines Skripts FC_Script_FleetManager auf der\n"
+			   ";   Quest FC_QUST_Manager auf, wie sein Terminal es tut. Die Direktive gilt dort fuer die ganze Flotte\n"
+			   ";   (FC_GLOB_FleeCombat), die Distanz fuer jedes Schiff (FC_AVIF_FollowDistance).\n"
+			   ";   Fleet Commander: the commands call the functions of its script FC_Script_FleetManager on the quest\n"
+			   ";   FC_QUST_Manager, as its terminal does. The directive is fleet-wide there, the distance per ship.\n"
 			   "\n"
 			   "[general]\n"
-			   "version = 1\n"
+			   "version = 2\n"
 			   "\n"
 			   "[status]\n"
 			   "; Wert (Actor Value) der Schilde eines Schiffs / the ship's shield value\n"
@@ -166,15 +179,17 @@ namespace Fleet
 			   "[commands]\n"
 			   "; Angriff: das Schiff {id} greift {target} an (das Spiel: StartCombat) / attack\n"
 			   "attack = {id}.startcombat {target}\n"
+			   "; Inventar eines Crewmitglieds / a crew member's inventory\n"
 			   "inventory = {id}.openactorcontainer 1\n"
-			   "; Fleet Commander:\n"
-			   "jump =\n"
-			   "distance =\n"
-			   "directive =\n"
-			   "assign =\n"
-			   "unassign =\n"
-			   "pilot =\n"
-			   "fire =\n";
+			   "; Fleet Commander: Rueckzug per GRV-Sprung wie bei seiner Direktive (das Schiff kehrt beim naechsten Sprung zurueck)\n"
+			   ";   retreat by grav jump as its directive does (the ship returns with the next jump)\n"
+			   "jump = cqf FC_QUST_Manager \"FC_Script_FleetManager.OnActorValueLessThan\" {id} Health\n"
+			   "distance = {id}.setav FC_AVIF_FollowDistance {step}\n"
+			   "directive = set FC_GLOB_FleeCombat to {value} | cqf FC_QUST_Manager \"FC_Script_FleetManager.ApplyFleeCombat\"\n"
+			   "assign = cqf FC_QUST_Manager \"FC_Script_FleetManager.AssignCrewToShip\" {id} {ship}\n"
+			   "unassign = cqf FC_QUST_Manager \"FC_Script_FleetManager.DismissCrewFromShip\" {id} {ship} {global:FC_GLOB_RelocateDismissedCrew}\n"
+			   "pilot = cqf FC_QUST_Manager \"FC_Script_FleetManager.AssignPilot\" {id} {ship}\n"
+			   "fire = cqf FC_QUST_Manager \"FC_Script_FleetManager.FireCrewMember\" {id}\n";
 	}
 
 	void Config::Parse(const std::string& a_text)
@@ -232,6 +247,7 @@ namespace Fleet
 		ReplaceAll(all, "{target}", Hex8(a.target));
 		ReplaceAll(all, "{ship}", Hex8(a.ship));
 		ReplaceAll(all, "{value}", std::to_string(a.value));
+		ReplaceAll(all, "{step}", std::to_string(a.step));
 		for (std::size_t s = 0; s <= all.size();) {
 			std::size_t e = all.find(" | ", s);
 			if (e == std::string::npos) e = all.size();

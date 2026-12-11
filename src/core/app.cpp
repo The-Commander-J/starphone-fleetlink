@@ -171,7 +171,15 @@ namespace Fleet
 		SpaceView v;
 		if (!m_host.Space(m_config, m_settings.cargo, v)) v = SpaceView{};
 		m_space = std::move(v);
-		if (a_ships) m_host.Ships(m_ships, m_crew);
+		if (a_ships) {
+			m_host.Ships(m_ships, m_crew);
+			// what Fleet Commander has set wins over what Fleet Link remembers
+			for (const auto& s : m_ships) {
+				if (s.home) continue;
+				if (s.follow >= 0) m_distance[s.id] = s.follow;
+				if (s.fleet && s.directive != Directive::kUnknown) m_directive[s.id] = int(s.directive);
+			}
+		}
 		// ships of the player's fleet that fly around us are escorts; the list gets their state from the map
 		for (auto& c : m_space.contacts) {
 			for (auto& s : m_ships) {
@@ -621,13 +629,11 @@ namespace Fleet
 		a.id = a_ship.id;
 		if ((a_key == kLeft || a_key == kRight) && kind == 0) {
 			constexpr int n = int(std::size(kDistances));
-			int           at = 0;
-			const int     cur = DistanceOf(a_ship.id);
-			for (int i = 0; i < n; ++i)
-				if (kDistances[i] <= cur) at = i;
-			at = std::clamp(at + (a_key == kRight ? 1 : -1), 0, n - 1);
-			if (kDistances[at] == cur) return 1;
+			const int     cur = DistanceStep(DistanceOf(a_ship.id));
+			const int     at = std::clamp(cur + (a_key == kRight ? 1 : -1), 0, n - 1);
+			if (at == cur) return 1;
 			a.value = kDistances[at];
+			a.step = at;
 			if (!Run(Cmd::kDistance, a)) return 1;
 			m_distance[a_ship.id] = a.value;
 			SaveCharacter();
@@ -640,7 +646,10 @@ namespace Fleet
 			d = d == int(Directive::kUnknown) ? (a_key == kRight ? 0 : 2) : (d + (a_key == kRight ? 1 : 2)) % 3;
 			a.value = d;
 			if (!Run(Cmd::kDirective, a)) return 1;
+			// Fleet Commander has one directive for the whole fleet
 			m_directive[a_ship.id] = d;
+			for (const auto& s : m_ships)
+				if (s.fleet && !s.home) m_directive[s.id] = d;
 			SaveCharacter();
 			m_host.Sound("move");
 			Redraw();

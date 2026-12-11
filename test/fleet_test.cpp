@@ -241,11 +241,26 @@ namespace
 
 		// the ini
 		Config c = Config::Defaults();
-		CHECK(c.Has(Cmd::kAttack) && !c.Has(Cmd::kJump) && !c.Has(Cmd::kAssign));
+		for (int k = 0; k < int(Cmd::kCount); ++k) CHECK(c.Has(Cmd(k)));
 		Config::Args a;
 		a.id = 0x200, a.target = 0x301;
 		const auto lines = c.Lines(Cmd::kAttack, a);
 		CHECK(lines.size() == 1 && lines[0] == "00000200.startcombat 00000301");
+		// Fleet Commander: the distance as its step, the directive for the whole fleet, crew through its quest
+		CHECK(DistanceStep(1000) == 5 && DistanceStep(2500) == 10 && DistanceStep(100) == 0 && DistanceStep(500) == 2);
+		a.step = 5;
+		CHECK(c.Lines(Cmd::kDistance, a) == std::vector<std::string>{ "00000200.setav FC_AVIF_FollowDistance 5" });
+		a.value = 1;
+		CHECK(c.Lines(Cmd::kDirective, a).size() == 2 && c.Lines(Cmd::kDirective, a)[0] == "set FC_GLOB_FleeCombat to 1");
+		a.ship = 0x0E9626;
+		CHECK(c.Lines(Cmd::kAssign, a) == std::vector<std::string>{ "cqf FC_QUST_Manager \"FC_Script_FleetManager.AssignCrewToShip\" 00000200 000E9626" });
+		{
+			const auto un = c.Lines(Cmd::kUnassign, a);
+			CHECK(un.size() == 1);
+			const auto r = Config::Resolve(un[0], [](const std::string&, uint32_t&) { return false; },
+				[](const std::string& g, float& v) { v = 1; return g == "FC_GLOB_RelocateDismissedCrew"; });
+			CHECK(r == "cqf FC_QUST_Manager \"FC_Script_FleetManager.DismissCrewFromShip\" 00000200 000E9626 1");
+		}
 		Config p = Config::Defaults();
 		p.Parse("[general]\nversion=1\n[commands]\njump = {id}.fc_jump | cgf \"FC.Jump\" {id}\ndistance = set fc_dist to {value}\n");
 		a.value = 1500;
@@ -313,15 +328,15 @@ namespace
 		Select(app, 0x600);
 		Save(h, a_tag + "map_cargo");
 
-		// an escort: its orders (Fleet Commander is not set up: a dialog says so)
+		// an escort: its orders (the distance goes to Fleet Commander as its step)
 		Select(app, 0x201);
 		CHECK(app.MapSelection() == 0x201);
 		Key(app, kEnter);
 		Save(h, a_tag + "map_escort");
-		h.dialogTag.clear();
+		h.console.clear();
 		Key(app, kRight);
-		CHECK(h.dialogTag == "info");
-		CHECK(h.dialogText.find("distance") != std::string::npos);
+		Key(app, kLeft);
+		CHECK(h.console.size() == 2 && h.console[0] == "00000201.setav FC_AVIF_FollowDistance 5" && h.console[1] == "00000201.setav FC_AVIF_FollowDistance 4");
 		Key(app, kBack);
 		CHECK(app.CurrentView() == App::View::kRadar);
 		h.ctrl = true;
@@ -440,7 +455,7 @@ namespace
 		FakeHost h;
 		const auto dir = g_scratch / "configured";
 		std::filesystem::create_directories(dir);
-		WriteFile(dir / kIniName, "[general]\nversion=1\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\n");
+		WriteFile(dir / kIniName, "[general]\nversion=2\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
 		h.dir = Utf8(dir);
 		Scene(h);
 		App app(h);
@@ -451,7 +466,11 @@ namespace
 		Key(app, kEnter);  // the fields
 		Key(app, kRight);  // 750 -> 1000 m
 		CHECK(!h.console.empty() && h.console.back() == "00000200.fcdistance 1000");
+		// the directive: Fleet Commander has one for the whole fleet
 		Key(app, kDown);
+		Key(app, kRight);
+		CHECK(!h.console.empty() && h.console.back() == "fcdir 0");
+		CHECK(app.DirectiveOf(0x200) == Directive::kShieldsDown && app.DirectiveOf(0x201) == Directive::kShieldsDown);
 		Key(app, kDown);
 		Key(app, kDown);
 		Key(app, kEnter);

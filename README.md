@@ -3,10 +3,9 @@
 Flotten- und Crewmanagement als App für die Starfield-Mod [StarPhone Pro Max](https://www.nexusmods.com/starfield/mods/18959),
 gedacht für die Zusammenarbeit mit **Fleet Commander** von korodic (Begleitschiffe, Crew auf Schiffe verteilen).
 
-> Stand 0.1.0: Grundgerüst und Taktikkarte. Alles, was nur Fleet Commander kann (Distanz, Direktive, GRV Sprung,
-> Crew zuteilen, Pilot einsetzen, Entlassen), ist in `StarPhoneFleetLink.ini` noch leer. Die App zeigt dann
-> „Noch nicht eingerichtet“. Die Zeilen werden eingetragen, sobald die Funktionen von Fleet Commander im Spiel
-> ermittelt sind.
+> Stand 0.1.0: Taktikkarte, Flotte und Crewboard. Die Befehle für Fleet Commander (Distanz, Direktive, GRV Sprung,
+> Crew zuteilen, Pilot einsetzen, Feuern) rufen die Funktionen seines Skripts auf, wie sein Terminal es tut. Sie
+> sind im Spiel noch zu prüfen (siehe unten).
 
 ## Seiten
 
@@ -38,10 +37,26 @@ Option, oder am PC gedrückt gehaltenes **Strg**.
 
 ## Befehle: `Data\SFSE\Plugins\StarPhoneFleetLink.ini`
 
-Wird beim ersten Start geschrieben. Jeder Befehl ist eine Konsolenzeile wie in Squad Link:
-`{id}` = Schiff bzw. Crewmitglied, `{target}` = Ziel, `{ship}` = Zielschiff, `{value}` = Distanz in Metern bzw.
-Direktive (0 Jump at shields down, 1 Jump at hull breach, 2 No retreat). Mehrere Zeilen mit ` | `,
-Alternativen mit ` || `, `{quest:EditorID}` und `{global:EditorID}` werden aufgelöst.
+Wird beim ersten Start geschrieben (eine ältere Datei wird als `.bak` behalten). Jeder Befehl ist eine Konsolenzeile
+wie in Squad Link: `{id}` = Schiff bzw. Crewmitglied, `{target}` = Ziel, `{ship}` = Zielschiff, `{value}` = Distanz
+in Metern bzw. Direktive (0 Jump at shields down, 1 Jump at hull breach, 2 No retreat), `{step}` = Distanz als Stufe
+von Fleet Commander (0 = 150 m bis 10 = 2500 m). Mehrere Zeilen mit ` | `, Alternativen mit ` || `,
+`{quest:EditorID}` und `{global:EditorID}` werden aufgelöst.
+
+Fleet Commander (aus seinen Skripten in `fleet commander - main.ba2`):
+
+| Befehl | Zeile | Was Fleet Commander dabei tut |
+|---|---|---|
+| `distance` | `{id}.setav FC_AVIF_FollowDistance {step}` | Sein Folge-Paket liest den Wert des Schiffs als Stufe (150 bis 2500 m) |
+| `directive` | `set FC_GLOB_FleeCombat to {value} \| cqf FC_QUST_Manager "FC_Script_FleetManager.ApplyFleeCombat"` | Gilt für die ganze Flotte |
+| `jump` | `cqf … "FC_Script_FleetManager.OnActorValueLessThan" {id} Health` | Sein Rückzug: GRV-Sprung aus dem Kampf, Hülle und Schild werden aufgefüllt; das Schiff kommt beim nächsten Sprung mit |
+| `assign` | `cqf … "FC_Script_FleetManager.AssignCrewToShip" {id} {ship}` | |
+| `unassign` | `cqf … "FC_Script_FleetManager.DismissCrewFromShip" {id} {ship} {global:FC_GLOB_RelocateDismissedCrew}` | |
+| `pilot` | `cqf … "FC_Script_FleetManager.AssignPilot" {id} {ship}` | |
+| `fire` | `cqf … "FC_Script_FleetManager.FireCrewMember" {id}` | |
+
+Die App liest außerdem die Distanz jedes Schiffs (`FC_AVIF_FollowDistance`) und die Direktive (`FC_GLOB_FleeCombat`)
+aus dem Spiel, sodass Änderungen am Terminal von Fleet Commander auch im Handy stehen.
 
 `[status]`: `shield_av` (Schildwert eines Schiffs) und `stations` (Wörter in Stationsnamen).
 

@@ -403,7 +403,8 @@ namespace
 		g_crewIds.clear();
 		for (const auto& [id, a] : crew) g_crewIds.insert(id);
 
-		auto* crewAv = ValueInfo("SpaceshipCrewRating");
+		auto*        crewAv = ValueInfo("SpaceshipCrewRating");
+		auto*        fleeCombat = RE::TESForm::LookupByEditorID<RE::TESGlobal>("FC_GLOB_FleeCombat");
 		auto* avs = RE::ActorValue::GetSingleton();
 		for (const auto id : shipIds) {
 			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
@@ -427,6 +428,15 @@ namespace
 			}
 			if (!s.home)
 				if (RE::Actor* pilot = ref->GetSpaceshipPilot(); pilot && crew.count(pilot->GetFormID())) s.pilot = pilot->GetFormID();
+			if (!s.home) {
+				// Fleet Commander: the follow distance is a step on the ship (FC_AVIF_FollowDistance), the directive a
+				// global for the whole fleet (FC_GLOB_FleeCombat)
+				if (auto* follow = ValueInfo("FC_AVIF_FollowDistance")) {
+					const int step = int(std::lround(ref->GetActorValue(*follow)));
+					if (step >= 0 && step < int(std::size(Fleet::kDistances))) s.follow = Fleet::kDistances[step];
+				}
+				if (fleeCombat) s.directive = Fleet::Directive(std::clamp(int(std::lround(fleeCombat->GetValue())), 0, 2));
+			}
 			s.where = LocationName(ref);
 			a_ships.push_back(std::move(s));
 		}
