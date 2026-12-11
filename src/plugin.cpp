@@ -226,6 +226,26 @@ namespace
 		return Guard("loaded", a_ref ? a_ref->GetFormID() : 0, read) && yes;
 	}
 
+	// where the game draws a loaded reference: the world transform of its 3D (NiAVObject: world at +0x80, its rotation
+	// 3 rows of 4 floats, the translation at +0x30). The reference's own position lags or sits in another frame in
+	// space (the last test: a ship 56 km away read as 16.7 km, and nothing moved).
+	bool World3D(RE::TESObjectREFR* a_ref, float a_pos[3], float a_rot[9])
+	{
+		bool ok = false;
+		auto read = [&]() {
+			const auto* data = *reinterpret_cast<const std::uint8_t* const*>(reinterpret_cast<const std::uint8_t*>(a_ref) + 0xB8);
+			const auto* obj = data ? *reinterpret_cast<const std::uint8_t* const*>(data + 8) : nullptr;
+			if (!obj) return;
+			const auto* m = reinterpret_cast<const float*>(obj + 0x80);
+			for (int i = 0; i < 3; ++i) a_pos[i] = m[12 + i];
+			if (a_rot)
+				for (int r = 0; r < 3; ++r)
+					for (int c = 0; c < 3; ++c) a_rot[r * 3 + c] = m[r * 4 + c];
+			ok = std::isfinite(a_pos[0]) && std::isfinite(a_pos[1]) && std::isfinite(a_pos[2]);
+		};
+		return Guard("3d", a_ref ? a_ref->GetFormID() : 0, read) && ok;
+	}
+
 	// the references in the cell of the player's ship, from the game's table of all forms (the cell's own list does not
 	// fit this game version). The table is walked in slices, a full round in about 8 refreshes; a new cell is walked
 	// at once.
@@ -295,8 +315,12 @@ namespace
 				auto line = [&]() {
 					const auto  a = r->GetPosition(), b = own->GetPosition();
 					const float d = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
-					REX::INFO("  {:08X} '{}' cell {:08X} {:.0f} m in space {} disabled {} loaded {} at {:.0f} {:.0f} {:.0f}", id, RefName(r),
-						r->parentCell ? r->parentCell->GetFormID() : 0, d, int(r->IsInSpace(false)), int(r->IsDisabled()), int(Loaded(r)), a.x, a.y, a.z);
+					float       p3[3]{}, o3[3]{};
+					const bool  has3d = World3D(r, p3, nullptr) && World3D(own, o3, nullptr);
+					const float d3 = has3d ? std::sqrt((p3[0] - o3[0]) * (p3[0] - o3[0]) + (p3[1] - o3[1]) * (p3[1] - o3[1]) + (p3[2] - o3[2]) * (p3[2] - o3[2])) : -1.0f;
+					REX::INFO("  {:08X} '{}' cell {:08X} {:.0f} m in space {} disabled {} loaded {} at {:.0f} {:.0f} {:.0f} | 3D {:.0f} {:.0f} {:.0f}, {:.0f} away", id, RefName(r),
+						r->parentCell ? r->parentCell->GetFormID() : 0, d, int(r->IsInSpace(false)), int(r->IsDisabled()), int(Loaded(r)), a.x, a.y, a.z,
+						p3[0], p3[1], p3[2], d3);
 				};
 				if (Guard("ship log", id, line)) ++n;
 			}
@@ -337,6 +361,17 @@ namespace
 		auto*      shield = ValueInfo(a_config.shieldAv);
 		const auto origin = ship->GetPosition();
 		const auto angle = ship->GetAngle();
+		float      o3[3]{}, rot[9]{};
+		const bool own3d = World3D(ship, o3, rot);
+		{
+			static int logged = 0;
+			if (logged < 3) {
+				++logged;
+				REX::INFO("map: own ship at {:.0f} {:.0f} {:.0f} (reference) / {:.0f} {:.0f} {:.0f} (3D{}), angle {:.2f} {:.2f} {:.2f}, axes {:.2f} {:.2f} {:.2f} | {:.2f} {:.2f} {:.2f} | {:.2f} {:.2f} {:.2f}",
+					origin.x, origin.y, origin.z, o3[0], o3[1], o3[2], own3d ? "" : ", none", angle.x, angle.y, angle.z,
+					rot[0], rot[3], rot[6], rot[1], rot[4], rot[7], rot[2], rot[5], rot[8]);
+			}
+		}
 		static std::set<std::uint32_t> loggedTypes;
 
 		// what is around: the references of the cell from the form table, plus the ships of the actors the game runs
@@ -370,13 +405,25 @@ namespace
 			bool           keep = false;
 			auto           body = [&]() {
 			if (r->IsDeleted() || r->IsDisabled()) return;
-			const auto  p = r->GetPosition();
-			const float dx = p.x - origin.x, dy = p.y - origin.y, dz = p.z - origin.z;
+			float dx, dy, dz;
+			float p3[3];
+			const bool has3d = own3d && World3D(r, p3, nullptr);
+			if (own3d && !has3d && r != ship) return;  // not drawn: not around
+			if (has3d) dx = p3[0] - o3[0], dy = p3[1] - o3[1], dz = p3[2] - o3[2];
+			else {
+				const auto p = r->GetPosition();
+				dx = p.x - origin.x, dy = p.y - origin.y, dz = p.z - origin.z;
+			}
 			const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-			if (r != ship && dist > 30000.0f) return;  // beyond any map range
+			if (r != ship && dist > (has3d ? 500000.0f : 30000.0f)) return;  // beyond any map range (3D: the unit is still to be seen)
 			c.id = rid;
 			c.name = RefName(r);
-			Fleet::ToShipFrame(dx, dy, dz, angle.x, angle.y, angle.z, c.x, c.y, c.z);
+			if (own3d) {
+				// into the frame of our ship: its 3D's axes (columns: right, forward, up)
+				c.x = dx * rot[0] + dy * rot[3] + dz * rot[6];
+				c.y = dx * rot[1] + dy * rot[4] + dz * rot[7];
+				c.z = dx * rot[2] + dy * rot[5] + dz * rot[8];
+			} else Fleet::ToShipFrame(dx, dy, dz, angle.x, angle.y, angle.z, c.x, c.y, c.z);
 			const auto* rbase = r->GetBaseObject().get();
 			const bool  shipRef = r->IsActor() || (rbase && rbase->GetFormType() == RE::FormType::kGBFM);  // ships: generic base forms
 			if (shipRef) {
@@ -597,11 +644,14 @@ namespace
 				}
 				if (fleeCombat) s.directive = Fleet::Directive(std::clamp(int(std::lround(fleeCombat->GetValue())), 0, 2));
 			}
-			step = "where";
-			s.where = LocationName(ref);
 			};
-			if (Guard("ship", id, read)) a_ships.push_back(std::move(s));
-			else REX::ERROR("  (ship {:08X} '{}': step {})", id, s.name, step);
+			static std::set<std::uint32_t> failed;  // logged once per ship
+			if (Guard("ship", id, read)) {
+				// where: on its own, a ship whose place cannot be read still shows
+				auto where = [&]() { s.where = LocationName(ref); };
+				if (!Guard("ship where", id, where) && failed.insert(id).second) REX::ERROR("  (ship {:08X} '{}': step where)", id, s.name);
+				a_ships.push_back(std::move(s));
+			} else if (failed.insert(id).second) REX::ERROR("  (ship {:08X} '{}': step {})", id, s.name, step);
 		}
 
 		static bool loggedPerks = false;
@@ -752,7 +802,18 @@ namespace
 		{
 			auto* g = RE::TESForm::LookupByEditorID<RE::TESGlobal>(a_editorId.c_str());
 			if (g) a_v = g->GetValue();
-			REX::INFO("global '{}': {}", a_editorId, g ? std::to_string(a_v) : std::string("not found"));
+			// logged when it changes (it is asked every refresh)
+			static std::mutex                    lk;
+			static std::map<std::string, float> seen;
+			{
+				std::lock_guard l(lk);
+				const float v = g ? a_v : -12345.0f;
+				const auto  it = seen.find(a_editorId);
+				if (it == seen.end() || it->second != v) {
+					seen[a_editorId] = v;
+					REX::INFO("global '{}': {}", a_editorId, g ? std::to_string(a_v) : std::string("not found"));
+				}
+			}
 			return g != nullptr;
 		}
 

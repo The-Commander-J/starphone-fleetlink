@@ -139,6 +139,22 @@ namespace Fleet
 		m_picture.clear();
 		m_member.clear();
 		m_regulars.clear();
+		m_time.clear();
+		float      nowF = 0.0f;
+		const bool knowNow = m_host.GlobalValue("GameDaysPassed", nowF);
+		const double now = nowF;
+		int        dropped = 0;
+		// false: made later in the game than the loaded save, so not part of it
+		auto keep = [&](const std::string& a_key, const nlohmann::json& a_v) {
+			if (!a_v.is_object() || !a_v.contains("t") || !a_v["t"].is_number()) return true;
+			const double t = a_v["t"].get<double>();
+			if (knowNow && t > now + 0.0005) {
+				++dropped;
+				return false;
+			}
+			m_time[a_key] = t;
+			return true;
+		};
 		const auto j = nlohmann::json::parse(text, nullptr, false);
 		if (j.is_object()) {
 			try {
@@ -148,7 +164,7 @@ namespace Fleet
 				if (j.contains("regulars") && j["regulars"].is_object())
 					for (const auto& [k, v] : j["regulars"].items()) {
 						const uint32_t id = ParseHex(k);
-						if (!id || !v.is_object()) continue;
+						if (!id || !v.is_object() || !keep("regulars:" + Hex8(id), v)) continue;
 						Regulars r;
 						if (v.contains("pilot") && v["pilot"].is_string()) r.pilot = ParseHex(v["pilot"].get<std::string>());
 						if (v.contains("crew") && v["crew"].is_array())
@@ -160,11 +176,20 @@ namespace Fleet
 				for (const auto& [key, map] : { std::pair<const char*, std::map<uint32_t, int>*>{ "distance", &m_distance }, { "directive", &m_directive }, { "member", &m_member } })
 					if (j.contains(key) && j[key].is_object())
 						for (const auto& [k, v] : j[key].items())
-							if (const uint32_t id = ParseHex(k); id && v.is_number_integer()) (*map)[id] = v.get<int>();
+							if (const uint32_t id = ParseHex(k); id) {
+								if (v.is_number_integer()) (*map)[id] = v.get<int>();
+								else if (v.is_object() && v.contains("v") && v["v"].is_number_integer() && keep(std::string(key) + ":" + Hex8(id), v))
+									(*map)[id] = v["v"].get<int>();
+							}
 			} catch (...) {
 			}
 		}
 		m_charLoaded = true;
+		if (dropped) {
+			// they would come back once the game time passes them again
+			m_host.Log("store: " + std::to_string(dropped) + " changes made later than this save dropped");
+			SaveCharacter();
+		}
 		return true;
 	}
 
@@ -172,17 +197,23 @@ namespace Fleet
 	{
 		if (!m_charLoaded) return;
 		nlohmann::json j = { { "v", 1 }, { "distance", nlohmann::json::object() }, { "directive", nlohmann::json::object() } };
-		for (const auto& [id, v] : m_distance) j["distance"][Hex8(id)] = v;
-		for (const auto& [id, v] : m_directive) j["directive"][Hex8(id)] = v;
+		auto stamped = [&](const char* a_kind, uint32_t a_id, int a_v) -> nlohmann::json {
+			const auto it = m_time.find(std::string(a_kind) + ":" + Hex8(a_id));
+			if (it == m_time.end()) return a_v;
+			return { { "v", a_v }, { "t", it->second } };
+		};
+		for (const auto& [id, v] : m_distance) j["distance"][Hex8(id)] = stamped("distance", id, v);
+		for (const auto& [id, v] : m_directive) j["directive"][Hex8(id)] = stamped("directive", id, v);
 		j["picture"] = nlohmann::json::object();
 		for (const auto& [id, v] : m_picture) j["picture"][Hex8(id)] = v;
 		j["member"] = nlohmann::json::object();
-		for (const auto& [id, v] : m_member) j["member"][Hex8(id)] = v;
+		for (const auto& [id, v] : m_member) j["member"][Hex8(id)] = stamped("member", id, v);
 		j["regulars"] = nlohmann::json::object();
 		for (const auto& [id, r] : m_regulars) {
 			nlohmann::json crew = nlohmann::json::array();
 			for (const auto m : r.crew) crew.push_back(Hex8(m));
 			j["regulars"][Hex8(id)] = { { "pilot", Hex8(r.pilot) }, { "crew", crew } };
+			if (const auto it = m_time.find("regulars:" + Hex8(id)); it != m_time.end()) j["regulars"][Hex8(id)]["t"] = it->second;
 		}
 		const std::string text = j.dump();
 		m_host.StoreSet(kCharacter, "fleet", &text);
@@ -671,6 +702,7 @@ namespace Fleet
 			a.step = at;
 			if (!Run(Cmd::kDistance, a)) return 1;
 			m_distance[a_ship.id] = a.value;
+			Stamp("distance", a_ship.id);
 			SaveCharacter();
 			m_host.Sound("move");
 			Redraw();
@@ -683,8 +715,12 @@ namespace Fleet
 			if (!Run(Cmd::kDirective, a)) return 1;
 			// Fleet Commander has one directive for the whole fleet
 			m_directive[a_ship.id] = d;
+			Stamp("directive", a_ship.id);
 			for (const auto& s : m_ships)
-				if (s.fleet && !s.home) m_directive[s.id] = d;
+				if (s.fleet && !s.home) {
+					m_directive[s.id] = d;
+					Stamp("directive", s.id);
+				}
 			SaveCharacter();
 			m_host.Sound("move");
 			Redraw();
@@ -712,7 +748,12 @@ namespace Fleet
 					T("Entfernen", "Remove"), T("Abbrechen", "Cancel"));
 			else {
 				const auto it = m_regulars.find(a_ship.id);
-				const bool has = it != m_regulars.end() && (it->second.pilot || !it->second.crew.empty());
+				bool       has = it != m_regulars.end() && (it->second.pilot || !it->second.crew.empty());
+				if (it == m_regulars.end()) {
+					has = a_ship.pilot != 0;
+					for (const auto& m : m_crew)
+						if (!m.dead && m.ship == a_ship.id) has = true;
+				}
 				m_host.Dialog("fleet_add", T("Zur Flotte hinzufügen?", "Add to the fleet?"),
 					a_ship.name + T(" kommt in die aktive Flotte. Fleet Commander nimmt dabei die jetzige Crew vom Schiff.", " joins the active fleet. Fleet Commander takes the current crew off the ship.") +
 						(has ? T(" Danach setzt Fleet Link die Stammcrew wieder ein.", " Fleet Link then puts the regular crew back aboard.") : std::string()),
@@ -1285,21 +1326,21 @@ namespace Fleet
 					m_field = m_fleetField = -1;
 				} else if (ev.target == "fleet_remove") {
 					// keep who flies and crews it, then take it out
-					Regulars r;
-					if (const ShipInfo* sh = Ship(m_pending)) r.pilot = sh->pilot;
-					for (const auto& m : m_crew)
-						if (!m.dead && m.ship == m_pending && m.id != r.pilot) r.crew.push_back(m.id);
 					if (Run(Cmd::kFleetRemove, a)) {
-						if (r.pilot || !r.crew.empty()) m_regulars[m_pending] = r;
+						CaptureRegulars(m_pending);
 						m_member[m_pending] = 0;
+						Stamp("member", m_pending);
 						SaveCharacter();
 						m_host.Sound("ok");
 						m_fleetField = -1;
 						Refresh(true);
 					}
 				} else if (ev.target == "fleet_add") {
+					// first time in the fleet with a crew aboard: that crew becomes its regulars, so it comes back
+					if (!m_regulars.count(m_pending)) CaptureRegulars(m_pending);
 					if (Run(Cmd::kFleetAdd, a)) {
 						m_member[m_pending] = 1;
+						Stamp("member", m_pending);
 						SaveCharacter();
 						m_host.Sound("ok");
 						m_fleetField = -1;
@@ -1324,6 +1365,23 @@ namespace Fleet
 			return 0;
 		default: return 0;
 		}
+	}
+
+	void App::CaptureRegulars(uint32_t a_ship)
+	{
+		Regulars r;
+		if (const ShipInfo* sh = Ship(a_ship)) r.pilot = sh->pilot;
+		for (const auto& m : m_crew)
+			if (!m.dead && m.ship == a_ship && m.id != r.pilot) r.crew.push_back(m.id);
+		if (!r.pilot && r.crew.empty()) return;
+		m_regulars[a_ship] = r;
+		Stamp("regulars", a_ship);
+	}
+
+	void App::Stamp(const char* a_kind, uint32_t a_id)
+	{
+		float d = 0.0f;
+		if (m_host.GlobalValue("GameDaysPassed", d)) m_time[std::string(a_kind) + ":" + Hex8(a_id)] = d;
 	}
 
 	void App::OnGameLoad()

@@ -54,7 +54,14 @@ namespace
 		int                                w = 636, h = 566;  // the test phone (docs/display-masse.md)
 		Image                              screen;
 		std::string                        dir;
+		float                              days = -1.0f;  // GameDaysPassed; below 0: unknown
 
+		bool GlobalValue(const std::string& a_id, float& a_v) override
+		{
+			if (a_id != "GameDaysPassed" || days < 0.0f) return false;
+			a_v = days;
+			return true;
+		}
 		void SetPage(const std::string& a_json) override { page = a_json; }
 		void SetImage(const std::string& a_name, const Image* a_image) override
 		{
@@ -529,6 +536,57 @@ namespace
 		CHECK(!h.console.empty() && h.console.back() == "cqf FC_QUST_Manager \"FC_Script_FleetManager.AssignPilot\" 00000010 00000200");
 	}
 
+	// changes follow the save: one made later in the game than the loaded save is dropped; the first add keeps the crew
+	void TestSaveBinding()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "savebinding";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		h.days = 10.0f;
+		App app(h);
+		app.Start();
+		Open(app);
+		Key(app, kRight);
+		Key(app, kEnter);
+		Key(app, kDown);  // Mantis Vanguard
+		Key(app, kEnter);
+		Key(app, kDown);
+		Key(app, kDown);
+		Key(app, kDown);  // remove from the fleet
+		Key(app, kEnter);
+		Dialog(app, "fleet_remove", 0);
+		CHECK(h.store[kCharacter]["fleet"].find("\"t\":10") != std::string::npos);
+		auto inFleet = [&](uint32_t a_id) {
+			for (const auto& s : app.Ships())
+				if (s.id == a_id) return s.fleet;
+			return false;
+		};
+		CHECK(!inFleet(0x200));
+		// an older save: the removal had not happened there
+		h.days = 5.0f;
+		app.OnGameLoad();
+		Open(app);
+		CHECK(inFleet(0x200));
+		CHECK(h.store[kCharacter]["fleet"].find("00000200") == std::string::npos || h.store[kCharacter]["fleet"].find("\"t\":10") == std::string::npos);
+		// a newer one keeps it
+		FakeHost h2;
+		h2.dir = h.dir;
+		Scene(h2);
+		h2.days = 12.0f;
+		App app2(h2);
+		app2.Start();
+		Open(app2);
+		h2.store[kCharacter]["fleet"] = R"({"member":{"00000200":{"v":0,"t":10}}})";
+		app2.OnGameLoad();
+		Open(app2);
+		bool out = false;
+		for (const auto& s : app2.Ships())
+			if (s.id == 0x200) out = !s.fleet;
+		CHECK(out);
+	}
+
 	// a long crew list on one ship scrolls with the selection
 	void TestLongCrew()
 	{
@@ -580,6 +638,7 @@ int main(int argc, char** argv)
 	TestApp(756, 1240, "756_", false);
 	TestConfigured();
 	TestFleetMembers();
+	TestSaveBinding();
 	TestLongCrew();
 	TestNoCharacter();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);

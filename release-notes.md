@@ -6,7 +6,8 @@ StarPhone Fleet Link 0.1.0: Taktikkarte, Flotte und Crewboard auf dem StarPhone 
 - Frachtinhalt mit Gewicht und Wert
 - Flotte mit Pilot, Crew, Hülle und Schild; Crewboard nach Rollen mit Fähigkeiten als Sterne
 - Fleet Commander: Distanz (150 bis 2500 m), Direktive für die ganze Flotte, Rückzug per GRV Sprung, Crew zuteilen und abziehen, Pilot einsetzen, Feuern; Distanz und Direktive werden aus dem Spiel gelesen
-- Schiffe über das Handy zur aktiven Flotte hinzufügen und entfernen, mit Stammcrew, die beim Zurückkommen wieder an Bord geht
+- Schiffe über das Handy zur aktiven Flotte hinzufügen und entfernen, mit Stammcrew, die beim Zurückkommen wieder an Bord geht (auch die Crew, die beim ersten Hinzufügen schon an Bord ist)
+- Änderungen folgen dem Spielstand: was nach dem geladenen Speicherstand geändert wurde, gilt nach dem Laden nicht mehr
 - English / Deutsch
 
 Installation: ZIP in den Starfield-Ordner entpacken oder mit MO2 / Vortex installieren.

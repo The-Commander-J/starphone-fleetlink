@@ -207,6 +207,11 @@ namespace Fleet
 		std::map<uint32_t, Regulars> m_regulars;  // ship -> its regular crew, kept when it leaves the fleet
 		uint32_t                     m_restore = 0;  // the ship whose regular crew goes back aboard next
 		void                         RestoreRegulars();
+		void                         CaptureRegulars(uint32_t a_ship);  // who is aboard now becomes its regular crew
+		// game time (GameDaysPassed) of each change Fleet Link keeps, "member:0000ABCD": after loading an older save the
+		// changes made later in the game are dropped, so the phone's character store follows the save
+		std::map<std::string, double> m_time;
+		void                          Stamp(const char* a_kind, uint32_t a_id);
 
 		std::vector<std::string>        m_photos;  // the phone's photos, newest first
 		std::map<std::string, Image>    m_images;  // decoded pictures (empty: unreadable)
