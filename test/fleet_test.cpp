@@ -55,9 +55,14 @@ namespace
 		Image                              screen;
 		std::string                        dir;
 		float                              days = -1.0f;  // GameDaysPassed; below 0: unknown
+		std::map<std::string, float>       globals;
 
 		bool GlobalValue(const std::string& a_id, float& a_v) override
 		{
+			if (const auto it = globals.find(a_id); it != globals.end()) {
+				a_v = it->second;
+				return true;
+			}
 			if (a_id != "GameDaysPassed" || days < 0.0f) return false;
 			a_v = days;
 			return true;
@@ -534,6 +539,32 @@ namespace
 		h.console.clear();
 		app.OnEvent({ kTimer, "restore", 0, 0, "" });
 		CHECK(!h.console.empty() && h.console.back() == "cqf FC_QUST_Manager \"FC_Script_FleetManager.AssignPilot\" 00000010 00000200");
+		CHECK(!h.timers.count("fleetcheck"));  // no count to check without Fleet Commander's globals
+
+		// Fleet Commander refuses (limit 0): the ship shows as out again, with the reason
+		h.globals["FC_GLOB_NumShipsActiveFleet"] = 2;
+		Key(app, kEnter);
+		Key(app, kDown);
+		Key(app, kDown);
+		Key(app, kDown);  // remove
+		Key(app, kEnter);
+		Dialog(app, "fleet_remove", 0);
+		h.globals["FC_GLOB_NumShipsActiveFleet"] = 1;
+		app.OnEvent({ kTimer, "fleetcheck", 0, 0, "" });
+		h.globals["FC_GLOB_MaxShipsActiveFleet"] = 0;
+		h.globals["FC_GLOB_NumShipsActiveFleet"] = 0;
+		h.dialogTag.clear();
+		Key(app, kEnter);
+		Key(app, kDown);  // add
+		Key(app, kEnter);
+		CHECK(h.dialogTag == "fleet_add");
+		Dialog(app, "fleet_add", 0);
+		CHECK(h.timers.count("fleetcheck") && h.timers["fleetcheck"] == 2000);
+		app.OnEvent({ kTimer, "fleetcheck", 0, 0, "" });
+		CHECK(h.dialogTag == "info" && h.dialogText.find("Raumschiffkommando") != std::string::npos);
+		// what the game says counts again (here: the scene's own fleet flag)
+		const auto stored = nlohmann::json::parse(h.store[kCharacter]["fleet"], nullptr, false);
+		CHECK(stored.is_object() && stored["member"].size() == 1 && stored["member"].contains("00000200"));
 	}
 
 	// changes follow the save: one made later in the game than the loaded save is dropped; the first add keeps the crew

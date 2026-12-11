@@ -1299,6 +1299,10 @@ namespace Fleet
 				RestoreRegulars();
 				return 0;
 			}
+			if (ev.target == "fleetcheck") {
+				CheckFleetChange();
+				return 0;
+			}
 			if (!m_shown || m_view == View::kNoCharacter) return 0;
 			if (ev.target == "tick") {
 				// ships and crew every few seconds (the crew lists take a moment), the map every tick
@@ -1326,7 +1330,13 @@ namespace Fleet
 					m_field = m_fleetField = -1;
 				} else if (ev.target == "fleet_remove") {
 					// keep who flies and crews it, then take it out
+					float before = 0.0f;
+					const bool counted = m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", before);
 					if (Run(Cmd::kFleetRemove, a)) {
+						if (counted) {
+							m_check = { m_pending, before, false };
+							m_host.SetTimer("fleetcheck", 2000, false);
+						}
 						CaptureRegulars(m_pending);
 						m_member[m_pending] = 0;
 						Stamp("member", m_pending);
@@ -1338,7 +1348,13 @@ namespace Fleet
 				} else if (ev.target == "fleet_add") {
 					// first time in the fleet with a crew aboard: that crew becomes its regulars, so it comes back
 					if (!m_regulars.count(m_pending)) CaptureRegulars(m_pending);
+					float before = 0.0f;
+					const bool counted = m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", before);
 					if (Run(Cmd::kFleetAdd, a)) {
+						if (counted) {
+							m_check = { m_pending, before, true };
+							m_host.SetTimer("fleetcheck", 2000, false);
+						}
 						m_member[m_pending] = 1;
 						Stamp("member", m_pending);
 						SaveCharacter();
@@ -1365,6 +1381,37 @@ namespace Fleet
 			return 0;
 		default: return 0;
 		}
+	}
+
+	void App::CheckFleetChange()
+	{
+		const FleetCheck c = m_check;
+		m_check = {};
+		float now = 0.0f, max = 0.0f;
+		if (!c.ship || !m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", now)) return;
+		const bool done = c.add ? now > c.before + 0.5f : now < c.before - 0.5f;
+		if (done) return;
+		// Fleet Commander did not take it: show what the game has, not what was asked
+		m_member.erase(c.ship);
+		m_time.erase("member:" + Hex8(c.ship));
+		if (m_restore == c.ship) m_restore = 0;
+		SaveCharacter();
+		const ShipInfo* sh = Ship(c.ship);
+		const std::string name = sh ? sh->name : Hex8(c.ship);
+		m_host.Log("fleet: Fleet Commander's count stayed at " + std::to_string(int(now)) + " after " + (c.add ? "adding " : "removing ") + Hex8(c.ship));
+		std::string why;
+		if (c.add) {
+			const bool knowMax = m_host.GlobalValue("FC_GLOB_MaxShipsActiveFleet", max);
+			why = knowMax && max < 0.5f
+					  ? T(" Fleet Commander erlaubt dir zurzeit 0 Begleitschiffe: das Limit kommt vom Skill Raumschiffkommando (Rang 1 bis 4 = 1 bis 4 Schiffe).",
+							" Fleet Commander allows you 0 escorts right now: the limit comes from the Starship Command skill (rank 1 to 4 = 1 to 4 ships).")
+				  : knowMax && now >= max ? T(" Die aktive Flotte ist voll (", " The active fleet is full (") + std::to_string(int(now)) + " / " + std::to_string(int(max)) + ")."
+										  : T(" Fleet Commander hat den Befehl nicht angenommen.", " Fleet Commander did not take the command.");
+		} else
+			why = T(" Fleet Commander hat den Befehl nicht angenommen.", " Fleet Commander did not take the command.");
+		m_host.Dialog("info", c.add ? T("Nicht hinzugefügt", "Not added") : T("Nicht entfernt", "Not removed"), name + ":" + why, "OK", "");
+		Refresh(true);
+		if (m_shown) Redraw();
 	}
 
 	void App::CaptureRegulars(uint32_t a_ship)
@@ -1517,8 +1564,9 @@ namespace Fleet
 			s.contacts.push_back(k);
 			if (c.kind != Kind::kPlanet) far = std::max(far, c.Distance());
 		}
-		s.range = 12000;
-		for (const float r : { 1000.f, 1500.f, 2000.f, 3000.f, 5000.f, 8000.f, 12000.f })
+		// at most 3 km (Michael): farther contacts sit on the rim, so the near ones do not pile up in the middle
+		s.range = 3000;
+		for (const float r : { 1000.f, 1500.f, 2000.f, 3000.f })
 			if (far * 1.1f <= r) {
 				s.range = r;
 				break;

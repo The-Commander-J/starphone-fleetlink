@@ -20,6 +20,10 @@
 
 #include "StarPhoneAPI.h"
 #include "core/app.h"
+
+#ifndef FLEETLINK_BUILD
+#	define FLEETLINK_BUILD "local"
+#endif
 #include "core/util.h"
 #include "win/lang.h"
 
@@ -503,6 +507,18 @@ namespace
 			logged = a_out.contacts.size();
 			REX::INFO("map: {} contacts around {:08X} ({})", a_out.contacts.size(), g_home, a_out.where);
 		}
+		// whether they move: the three nearest, about every 5 s for the first 2 minutes
+		static int moves = 0;
+		if (++moves % 25 == 0 && moves <= 25 * 24) {
+			std::vector<const Fleet::Contact*> near;
+			for (const auto& c : a_out.contacts)
+				if (c.id != g_home) near.push_back(&c);
+			std::sort(near.begin(), near.end(), [](auto* a, auto* b) { return a->Distance() < b->Distance(); });
+			std::string line;
+			for (std::size_t i = 0; i < near.size() && i < 3; ++i)
+				line += std::format(" | {:08X} {:.0f} {:.0f} {:.0f}", near[i]->id, near[i]->x, near[i]->y, near[i]->z);
+			REX::INFO("map: nearest{}", line.empty() ? std::string(" none") : line);
+		}
 		return true;
 	}
 
@@ -960,7 +976,7 @@ namespace
 			REX::ERROR("the phone did not add the app (too many apps?)");
 			return;
 		}
-		REX::INFO("registered with the phone as app {} (Fleet Link {})", g_app, Fleet::kVersion);
+		REX::INFO("registered with the phone as app {} (Fleet Link {}, build {})", g_app, Fleet::kVersion, FLEETLINK_BUILD);
 
 		g_host = new PhoneHost();  // lives as long as the game
 		std::lock_guard lk(g_lock);

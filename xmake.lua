@@ -26,6 +26,15 @@ target("StarPhoneFleetLink")
     add_packages("stb", "nlohmann_json")
     add_syslinks("user32")
     add_cxflags("/utf-8")
+    -- the commit in the log, so a test can tell which build runs (GitHub Actions: GITHUB_SHA)
+    on_load(function (target)
+        local sha = os.getenv("GITHUB_SHA") or ""
+        if sha == "" then
+            sha = try { function () return os.iorun("git rev-parse --short HEAD") end } or "local"
+        end
+        sha = sha:gsub("%s+", ""):sub(1, 7)
+        target:add("defines", "FLEETLINK_BUILD=\"" .. sha .. "\"")
+    end)
 
 -- FleetTest: drives the app through a fake phone and game and writes pictures of every view
 --   xmake run FleetTest <scratch folder> [font file]

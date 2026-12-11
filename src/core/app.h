@@ -206,6 +206,14 @@ namespace Fleet
 		};
 		std::map<uint32_t, Regulars> m_regulars;  // ship -> its regular crew, kept when it leaves the fleet
 		uint32_t                     m_restore = 0;  // the ship whose regular crew goes back aboard next
+		// after adding or removing: whether Fleet Commander's count of active ships changed (it refuses beyond its limit)
+		struct FleetCheck
+		{
+			uint32_t ship = 0;
+			float    before = 0.0f;
+			bool     add = false;
+		} m_check;
+		void CheckFleetChange();
 		void                         RestoreRegulars();
 		void                         CaptureRegulars(uint32_t a_ship);  // who is aboard now becomes its regular crew
 		// game time (GameDaysPassed) of each change Fleet Link keeps, "member:0000ABCD": after loading an older save the
