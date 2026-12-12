@@ -260,7 +260,7 @@ namespace
 		Config::Args a;
 		a.id = 0x200, a.target = 0x301;
 		const auto lines = c.Lines(Cmd::kAttack, a);
-		CHECK(lines.size() == 2 && lines[0] == "00000200.startcombat 00000301" && lines[1] == "00000200.cf \"SpaceshipReference.StartCombat\" 00000301 1");
+		CHECK(lines.size() == 2 && lines[0] == "00000200.cf \"SpaceshipReference.StartCombat\" 00000301 1" && lines[1] == "00000301.cf \"SpaceshipReference.StartCombat\" 00000200 0");
 		// Fleet Commander: the distance as its step, the directive for the whole fleet, crew through its quest
 		CHECK(DistanceStep(1000) == 5 && DistanceStep(2500) == 10 && DistanceStep(100) == 0 && DistanceStep(500) == 2);
 		a.step = 5;
@@ -320,7 +320,7 @@ namespace
 		Key(app, kEnter);  // whole fleet
 		CHECK(!app.MenuOpen());
 		CHECK(h.console.size() == 4);  // two escorts, two lines each
-		CHECK(!h.console.empty() && h.console[0].find("startcombat 00000303") != std::string::npos);
+		CHECK(!h.console.empty() && h.console[0].find("StartCombat\" 00000303") != std::string::npos);
 
 		// one ship
 		Key(app, kEnter);
@@ -382,6 +382,12 @@ namespace
 		h.console.clear();
 		Key(app, kEnter);
 		CHECK(h.console.size() == 4);
+		// the game does not say: the hauler is an enemy now, and the escorts' arrows point at it
+		for (const auto& c : app.Space().contacts) {
+			if (c.id == 0x400) CHECK(c.side == Side::kEnemy);
+			if (c.side == Side::kFleet) CHECK(c.target == 0x400 || c.target != 0);
+		}
+		Save(h, a_tag + "map_neutral_attacked");
 		Key(app, kBack);
 
 		// the fleet
@@ -473,7 +479,7 @@ namespace
 		FakeHost h;
 		const auto dir = g_scratch / "configured";
 		std::filesystem::create_directories(dir);
-		WriteFile(dir / kIniName, "[general]\nversion=9\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
+		WriteFile(dir / kIniName, "[general]\nversion=10\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
 		h.dir = Utf8(dir);
 		Scene(h);
 		App app(h);

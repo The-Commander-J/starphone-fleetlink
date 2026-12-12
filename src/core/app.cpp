@@ -271,6 +271,7 @@ namespace Fleet
 				s.distance = c.side == Side::kPlayer ? -1 : c.Distance();
 			}
 		}
+		MarkCombat();
 		if (m_view == View::kRadar && !Find(m_mapSel)) {
 			m_mapSel = 0;
 			m_field = -1;
@@ -280,6 +281,33 @@ namespace Fleet
 	}
 
 	// ---- the map ----
+
+	// what the game does not tell about ships' fights: who was ordered to attack whom, and which neutral ships became
+	// enemies (attacked by order, or hit: their hull or shields fell)
+	void App::MarkCombat()
+	{
+		std::set<uint32_t> here;
+		for (const auto& c : m_space.contacts) here.insert(c.id);
+		for (auto& c : m_space.contacts) {
+			if (c.kind != Kind::kShip || c.side == Side::kPlayer || c.side == Side::kFleet) continue;
+			auto [it, fresh] = m_health.try_emplace(c.id, c.hull, c.shield);
+			if (!fresh) {
+				const auto [hull, shield] = it->second;
+				if ((hull >= 0 && c.hull >= 0 && c.hull < hull - 0.02f) || (shield >= 0 && c.shield >= 0 && c.shield < shield - 0.02f)) {
+					if (m_hostile.insert(c.id).second) m_host.Log("map: " + Hex8(c.id) + " " + c.name + " took damage: enemy");
+				}
+				it->second = { c.hull, c.shield };
+			}
+		}
+		std::erase_if(m_health, [&](const auto& e) { return !here.count(e.first); });
+		std::erase_if(m_orders, [&](const auto& e) { return !here.count(e.second); });
+		for (auto& c : m_space.contacts) {
+			if (c.side == Side::kNeutral && c.kind == Kind::kShip && m_hostile.count(c.id)) c.side = Side::kEnemy;
+			if (c.side == Side::kEnemy) m_space.combat = true;
+			if (c.side == Side::kFleet && !c.target)
+				if (const auto it = m_orders.find(c.id); it != m_orders.end()) c.target = it->second;
+		}
+	}
 
 	const Contact* App::Find(uint32_t a_id) const
 	{
@@ -590,7 +618,10 @@ namespace Fleet
 				a.id = e->id, a.target = a_item.other;
 				ok = RunLines(m_config.Lines(Cmd::kAttack, a)) && ok;
 				if (!ok) return;
+				m_orders[e->id] = a_item.other;
 			}
+			m_hostile.insert(a_item.other);
+			MarkCombat();
 			m_host.Log("attack order: whole fleet on " + Hex8(a_item.other));
 			m_host.Sound("ok");
 			m_menu.open = false;
@@ -600,6 +631,9 @@ namespace Fleet
 			Config::Args a;
 			a.id = a_item.id, a.target = a_item.other;
 			if (!Run(Cmd::kAttack, a)) return;
+			m_orders[a_item.id] = a_item.other;
+			m_hostile.insert(a_item.other);
+			MarkCombat();
 			m_host.Log("attack order: " + Hex8(a_item.id) + " on " + Hex8(a_item.other));
 			m_host.Sound("ok");
 			m_menu.open = false;
@@ -1622,6 +1656,9 @@ namespace Fleet
 		m_crew.clear();
 		m_distance.clear();
 		m_directive.clear();
+		m_orders.clear();
+		m_hostile.clear();
+		m_health.clear();
 		m_menu.open = false;
 		m_skills = false;
 		m_mapSel = 0;

@@ -510,9 +510,9 @@ namespace
 						std::uint32_t target = 0;
 						if (brain && brain->currentProcess)
 							if (const auto t = brain->currentProcess->target.get()) target = t->GetFormID();
-						REX::INFO("escort {:08X} '{}': {:.0f} m from us, moved {:.0f} m in {:.0f} s, pilot {:08X} {}, {} crew aboard, combat {} target {:08X}{}",
-							rid, c.name, dist, std::sqrt(mx * mx + my * my + mz * mz), e.lines ? secs : 0.0f, pilot ? pilot->GetFormID() : 0,
-							pilot ? RefName(pilot) : std::string("(none)"), CrewHandles(r).size(), brain ? int(brain->IsInCombat()) : -1, target,
+						REX::INFO("escort {:08X} '{}': {:.0f} m from us, moved {:.0f} m in {:.0f} s, hull {:.0f}% shield {:.0f}%, pilot {:08X} {}, {} crew aboard, combat {} target {:08X}{}",
+							rid, c.name, dist, std::sqrt(mx * mx + my * my + mz * mz), e.lines ? secs : 0.0f, c.hull * 100, c.shield * 100, pilot ? pilot->GetFormID() : 0,
+							pilot ? RefName(pilot) : std::string("(none)"), CrewHandles(r).size(), brain ? (brain->IsInCombat() ? 1 : 0) : -1, target,
 							AsActor(r) ? " (actor)" : "");
 						++e.lines;
 						e.at = now;

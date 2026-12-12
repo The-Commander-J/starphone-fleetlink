@@ -47,7 +47,7 @@ Fleet Commander (aus seinen Skripten in `fleet commander - main.ba2`):
 
 | Befehl | Zeile | Was Fleet Commander dabei tut |
 |---|---|---|
-| `attack` | `{id}.startcombat {target} \| {id}.cf "SpaceshipReference.StartCombat" {target} 1` | Kein Fleet Commander: die Angriffsfunktion des Schiffs-Skripts (Creation Kit: SpaceshipReference) |
+| `attack` | `{id}.cf "SpaceshipReference.StartCombat" {target} 1 \| {target}.cf "SpaceshipReference.StartCombat" {id} 0` | Angriffsbefehl; das Ziel greift seinerseits das Begleitschiff an, damit es auch gegen neutrale Schiffe zum Kampf kommt |
 | `distance` | `fl:setav {id} FC_AVIF_FollowDistance {step}` | Sein Folge-Paket liest den Wert des Schiffs als Stufe (150 bis 2500 m) |
 | `directive` | `fl:global FC_GLOB_FleeCombat {value} \| cqf {form:FC_QUST_Manager} "FC_Script_FleetManager.ApplyFleeCombat"` | Gilt für die ganze Flotte |
 | `jump` | `cqf … "FC_Script_FleetManager.OnActorValueLessThan" {id} Health` | Sein Rückzug: GRV-Sprung aus dem Kampf, Hülle und Schild werden aufgefüllt; das Schiff kommt beim nächsten Sprung mit |
