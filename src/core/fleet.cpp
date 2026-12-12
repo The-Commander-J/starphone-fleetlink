@@ -127,6 +127,7 @@ namespace Fleet
 		case Cmd::kInventory: return "inventory";
 		case Cmd::kFleetAdd: return "fleet_add";
 		case Cmd::kFleetRemove: return "fleet_remove";
+		case Cmd::kSummon: return "summon";
 		default: return "";
 		}
 	}
@@ -173,7 +174,7 @@ namespace Fleet
 			   ";   FC_QUST_Manager, as its terminal does. The directive is fleet-wide there, the distance per ship.\n"
 			   "\n"
 			   "[general]\n"
-			   "version = 6\n"
+			   "version = 7\n"
 			   "\n"
 			   "[status]\n"
 			   "; Wert (Actor Value) der Schilde eines Schiffs / the ship's shield value\n"
@@ -200,7 +201,10 @@ namespace Fleet
 			   "; Schiff in die aktive Flotte / aus ihr heraus (Fleet Commander nimmt dabei die Crew vom Schiff)\n"
 			   ";   ship into / out of the active fleet (Fleet Commander takes the crew off the ship)\n"
 			   "fleet_add = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.AddShipToActiveFleet\" {id}\n"
-			   "fleet_remove = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.RemoveShipFromActiveFleet\" {id}\n";
+			   "fleet_remove = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.RemoveShipFromActiveFleet\" {id}\n"
+			   "; Begleitschiffe mit Pilot per GRV-Sprung zu dir holen (sonst kommen sie erst beim naechsten Sprung)\n"
+			   ";   bring escorts with a pilot to you by grav jump (otherwise they come with your next jump)\n"
+			   "summon = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.MoveFleet\" 1\n";
 	}
 
 	void Config::Parse(const std::string& a_text)

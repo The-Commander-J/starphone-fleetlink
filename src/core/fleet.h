@@ -129,10 +129,10 @@ namespace Fleet
 	//   {id} = the ship or crew member, {target} = the contact attacked, {ship} = the ship a crew member goes to,
 	//   {value} = the new distance (metres) or directive (0 jump at shields down, 1 jump at hull breach, 2 no retreat),
 	//   {step} = the distance as Fleet Commander's index (0 = 150 m ... 10 = 2500 m)
-	enum class Cmd { kAttack, kJump, kDistance, kDirective, kAssign, kUnassign, kPilot, kFire, kInventory, kFleetAdd, kFleetRemove, kCount };
+	enum class Cmd { kAttack, kJump, kDistance, kDirective, kAssign, kUnassign, kPilot, kFire, kInventory, kFleetAdd, kFleetRemove, kSummon, kCount };
 	const char* CmdKey(Cmd a_cmd);
 
-	inline constexpr int kConfigVersion = 6;
+	inline constexpr int kConfigVersion = 7;
 
 	struct Config
 	{

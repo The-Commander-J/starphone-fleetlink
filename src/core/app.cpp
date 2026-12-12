@@ -613,6 +613,13 @@ namespace Fleet
 			const Cmd cmd = a_item.act == Act::kAssign ? Cmd::kAssign : a_item.act == Act::kUnassign ? Cmd::kUnassign : Cmd::kPilot;
 			if (!Run(cmd, a)) return;
 			NotePilot(a.id, cmd == Cmd::kPilot ? a.ship : 0);
+			AddBusy(cmd, a.id, a.ship);
+			// a new pilot on an escort that is not around: bring it over
+			if (cmd == Cmd::kPilot)
+				if (const ShipInfo* sh = Ship(a.ship); sh && sh->fleet && !sh->home && sh->distance < 0) {
+					m_summon = sh->id;
+					m_host.SetTimer("summon", 3000, false);
+				}
 			m_host.Sound("ok");
 			m_menu.open = false;
 			Refresh(true);
@@ -941,15 +948,24 @@ namespace Fleet
 			}
 			Config::Args a;
 			a.id = id, a.ship = ship;
-			if (m->ship == ship || Run(Cmd::kAssign, a)) ++aboard;
+			if (m->ship == ship) ++aboard;
+			else if (Run(Cmd::kAssign, a)) ++aboard, AddBusy(Cmd::kAssign, id, ship);
 		}
 		if (const uint32_t p = it->second.pilot)
 			if (free(p)) {
 				Config::Args a;
 				a.id = p, a.ship = ship;
-				if (Run(Cmd::kPilot, a)) NotePilot(p, ship);
+				if (Run(Cmd::kPilot, a)) {
+					NotePilot(p, ship);
+					AddBusy(Cmd::kPilot, p, ship);
+				}
 			}
 		m_host.Log("regular crew of " + sh->name + ": " + std::to_string(aboard) + " aboard, " + std::to_string(missing.size()) + " missing");
+		// Fleet Commander brings escorts that have a pilot with the next jump; this brings it now
+		if (it->second.pilot && sh->distance < 0) {
+			m_summon = ship;
+			m_host.SetTimer("summon", 3000, false);
+		}
 		if (!missing.empty()) {
 			std::string list;
 			for (const auto& n : missing) list += (list.empty() ? "" : ", ") + n;
@@ -1341,6 +1357,24 @@ namespace Fleet
 				CheckFleetChange();
 				return 0;
 			}
+			if (ev.target == "busy") {
+				StepBusy();
+				return 0;
+			}
+			if (ev.target == "summon") {
+				const uint32_t id = m_summon;
+				m_summon = 0;
+				const ShipInfo* sh = Ship(id);
+				if (sh && sh->fleet && sh->distance < 0 && m_space.inSpace && m_config.Has(Cmd::kSummon)) {
+					Config::Args a;
+					a.id = id;
+					if (Run(Cmd::kSummon, a)) {
+						m_host.Log("summon: " + sh->name);
+						AddBusy(Cmd::kSummon, 0, id);
+					}
+				}
+				return 0;
+			}
 			if (ev.target == "slide") {
 				const float d = float(m_first) - m_scroll;
 				if (!m_shown || m_view != View::kBoard || std::fabs(d) < 0.03f) {
@@ -1382,6 +1416,7 @@ namespace Fleet
 					float before = 0.0f;
 					const bool counted = m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", before);
 					if (Run(Cmd::kFleetRemove, a)) {
+						AddBusy(Cmd::kFleetRemove, 0, m_pending);
 						if (counted) {
 							m_check = { m_pending, before, false };
 							m_host.SetTimer("fleetcheck", 2000, false);
@@ -1400,6 +1435,7 @@ namespace Fleet
 					float before = 0.0f;
 					const bool counted = m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", before);
 					if (Run(Cmd::kFleetAdd, a)) {
+						AddBusy(Cmd::kFleetAdd, 0, m_pending);
 						if (counted) {
 							m_check = { m_pending, before, true };
 							m_host.SetTimer("fleetcheck", 2000, false);
@@ -1463,6 +1499,47 @@ namespace Fleet
 			why = T(" Fleet Commander hat den Befehl nicht angenommen.", " Fleet Commander did not take the command.");
 		m_host.Dialog("info", c.add ? T("Nicht hinzugefügt", "Not added") : T("Nicht entfernt", "Not removed"), name + ":" + why, "OK", "");
 		Refresh(true);
+		if (m_shown) Redraw();
+	}
+
+	void App::AddBusy(Cmd a_cmd, uint32_t a_crew, uint32_t a_ship)
+	{
+		std::erase_if(m_busy, [&](const Busy& b) { return b.crew == a_crew && b.ship == a_ship && b.cmd == a_cmd; });
+		m_busy.push_back({ a_cmd, a_crew, a_ship, 0 });
+		m_host.SetTimer("busy", 120, true);
+	}
+
+	int App::SpinFor(uint32_t a_crew, uint32_t a_ship) const
+	{
+		for (const auto& b : m_busy)
+			if ((a_crew && b.crew == a_crew) || (a_ship && b.ship == a_ship)) return m_spin;
+		return -1;
+	}
+
+	void App::StepBusy()
+	{
+		++m_spin;
+		for (auto& b : m_busy) ++b.age;
+		// the game's state about once a second
+		if (m_spin % 8 == 0) {
+			Refresh(true);
+			std::erase_if(m_busy, [&](const Busy& b) {
+				const CrewMember* m = Member(b.crew);
+				const ShipInfo*   sh = Ship(b.ship);
+				bool              done = b.age > 100;  // about 12 s
+				switch (b.cmd) {
+				case Cmd::kAssign: done = done || (m && m->ship == b.ship); break;
+				case Cmd::kUnassign: done = done || !m || m->ship != b.ship; break;
+				case Cmd::kPilot: done = done || (sh && sh->pilot == b.crew); break;
+				case Cmd::kSummon: done = done || (sh && sh->distance >= 0); break;
+				default:  // into / out of the fleet: once Fleet Commander's count was checked and the regulars are back
+					done = done || (b.age > 20 && m_check.ship != b.ship && m_restore != b.ship);
+				}
+				if (done && b.age > 100) m_host.Log("busy: no change seen for " + std::string(CmdKey(b.cmd)) + " " + Hex8(b.crew) + " " + Hex8(b.ship));
+				return done;
+			});
+		}
+		if (m_busy.empty()) m_host.SetTimer("busy", 0, false);
 		if (m_shown) Redraw();
 	}
 
@@ -1746,6 +1823,7 @@ namespace Fleet
 		for (const auto* sh : ships) {
 			ShipRow r;
 			r.name = sh->name;
+			r.spin = SpinFor(0, sh->id);
 			r.home = sh->home;
 			r.dashed = !sh->fleet;
 			r.bar = sh->home ? Ink::kGreen : Ink::kGreenLine;
@@ -1772,6 +1850,8 @@ namespace Fleet
 			p.hullLabel = T("Hülle", "Hull");
 			p.shieldLabel = T("Schild", "Shield");
 			p.title = sh.name;
+			p.spin = SpinFor(0, sh.id);
+			if (p.spin >= 0) p.busyText = T("Wird übernommen …", "Taking effect …");
 			p.edge = sh.fleet ? Ink::kGreenLine : Ink::kGrey;
 			p.sub = sh.home ? T("Heimatschiff", "Home ship") : sh.fleet ? T("Begleitschiff", "Escort") : T("Nicht in der Flotte", "Not in the fleet");
 			if (!sh.where.empty()) p.sub += kDot + sh.where;
@@ -1864,6 +1944,7 @@ namespace Fleet
 			Column             col;
 			col.crew = !bc.ship;
 			col.title = ship ? ship->name : "Crew";
+			if (ship) col.spin = SpinFor(0, ship->id);
 			col.top = !ship ? Ink::kYellow : ship->home ? Ink::kGreen : ship->fleet ? Ink::kBlueLine : Ink::kGrey;
 			int n = 0;
 			// the roles on board: weapons, shields, engineering
@@ -1887,6 +1968,7 @@ namespace Fleet
 					const CrewMember* m = Member(c.id);
 					if (!m) continue;
 					cd.name = m->name;
+					cd.spin = SpinFor(m->id, 0);
 					cd.pilot = ship && ship->pilot == m->id;
 					cd.sub = SkillLine(*m, cd.pilot);
 					g = cd.pilot ? -1 : int(m->MainRole());

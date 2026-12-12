@@ -109,6 +109,8 @@ namespace Fleet
 		bool                                                    photoSlot = false;   // the picture's place is shown (selectable)
 		bool                                                    photoFocus = false;  // it has the focus
 		std::string                                             photoEmpty;          // shown when there is no picture
+		int                                                     spin = -1;           // a command on its way (-1: none)
+		std::string                                             busyText;            // shown with the spinner
 		std::vector<std::pair<std::string, std::vector<Line>>> sections;    // ANGEGRIFFEN VON, ZIEL, INHALT
 		std::vector<std::pair<std::string, std::string>>        facts;       // label, value (Gewicht, Wert)
 		std::vector<std::pair<std::string, Rgb>>                chips;       // after the last fact: the roles on board (crew board)
@@ -142,6 +144,7 @@ namespace Fleet
 		std::string name, sub, chip;
 		Rgb         chipColor{}, bar{};
 		bool        home = false, dashed = false;
+		int         spin = -1;  // a command on its way: the spinner's step (-1: none)
 	};
 
 	// choosing a ship's picture from the phone's photos: an album of thumbnails, then one large (left / right)
@@ -182,6 +185,7 @@ namespace Fleet
 		bool        need = false;   // "pilot missing" (yellow, dashed)
 		bool        add = false;    // "+ n free"
 		bool        full = false;   // "full"
+		int         spin = -1;      // a command on its way: the spinner's step (-1: none)
 	};
 
 	struct Column
@@ -191,6 +195,7 @@ namespace Fleet
 		std::vector<std::pair<std::string, Rgb>>      chips;  // WAF / SCH / TEC with their state colour
 		std::vector<std::pair<std::string, std::vector<Card>>> groups;  // role heading, cards
 		bool                                          crew = false;  // the first column (free crew)
+		int                                           spin = -1;     // a command on its way (-1: none)
 	};
 
 	struct Skills

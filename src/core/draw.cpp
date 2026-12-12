@@ -129,6 +129,16 @@ namespace Fleet
 			}
 		}
 
+		// "taking effect": eight dots in a ring, a bright one going round (a_step: the animation step)
+		void Spinner(Canvas& c, float cx, float cy, float r, int a_step, Rgb col)
+		{
+			for (int k = 0; k < 8; ++k) {
+				const float a = float(k) * 0.785398f - 1.5708f;
+				const int   behind = ((a_step % 8) - k + 8) % 8;  // 0: the bright head
+				Disc(c, cx + r * std::cos(a), cy + r * std::sin(a), r * 0.26f, col, behind == 0 ? 1.0f : std::max(0.15f, 0.8f - 0.12f * float(behind)));
+			}
+		}
+
 		void FillEllipse(Canvas& c, float cx, float cy, float rx, float ry, Rgb col, float a_alpha)
 		{
 			for (int y = std::max(0, int(cy - ry)); y <= std::min(c.H() - 1, int(cy + ry)); ++y) {
@@ -396,6 +406,11 @@ namespace Fleet
 			int       cy = y + int(12 * s);
 			c.Text(ix, cy, c.Fit(p.title, 23.0f * s, iw), 23.0f * s, p.titleColor);
 			cy += int(30 * s);
+			if (p.spin >= 0) {
+				Spinner(c, float(ix) + 7 * s, float(cy) + 8 * s, 6 * s, p.spin, kBlue);
+				c.Text(ix + int(20 * s), cy, c.Fit(p.busyText, 13.5f * s, iw - int(20 * s)), 13.5f * s, kBlue);
+				cy += int(24 * s);
+			}
 			if (!p.sub.empty()) {
 				c.Text(ix, cy, c.Fit(p.sub, 13.5f * s, iw), 13.5f * s, kDim);
 				cy += int(24 * s);
@@ -807,7 +822,10 @@ namespace Fleet
 			} else c.Fill(g.pad, y, listW, rowH, sel ? kSelBg : kPanelBg, 0.85f);
 			if (!r.dashed) c.Fill(g.pad, y, std::max(3, int(5 * s)), rowH, r.bar);
 			int right = g.pad + listW - int(10 * s);
-			if (!r.chip.empty()) right -= Chip(c, right, y + int(15 * s), r.chip, r.chipColor, r.chipColor, 12.0f * s) + int(8 * s);
+			if (r.spin >= 0) {
+				Spinner(c, float(right) - 9 * s, float(y + rowH / 2), 7 * s, r.spin, kBlue);
+				right -= int(26 * s);
+			} else if (!r.chip.empty()) right -= Chip(c, right, y + int(15 * s), r.chip, r.chipColor, r.chipColor, 12.0f * s) + int(8 * s);
 			const int tx = g.pad + int(18 * s);
 			const int nw = c.Text(tx, y + int(7 * s), c.Fit(r.name, 18.0f * s, right - tx - int(60 * s)), 18.0f * s, r.dashed ? kDim : kInk);
 			if (r.home) {
@@ -934,6 +952,7 @@ namespace Fleet
 			const int   cw = col.count.empty() ? 0 : c.TextWidth(col.count, 12.0f * s);
 			c.Text(x + int(8 * s), top + int(10 * s), c.Fit(col.title, hf, w - cw - int(20 * s)), hf, cut ? kDim : kInk);
 			if (cw && !cut) c.Text(x + w - cw - int(8 * s), top + int(14 * s), col.count, 12.0f * s, kDim);
+			if (col.spin >= 0 && !cut) Spinner(c, float(x + w - cw) - 18 * s, float(top) + 21 * s, 5.5f * s, col.spin, kBlue);
 			int y = top + int(36 * s);
 			if (!col.chips.empty()) {
 				const int n = int(col.chips.size()), chw = (w - int(16 * s) - (n - 1) * 2) / std::max(1, n);
@@ -987,6 +1006,10 @@ namespace Fleet
 						}
 						c.Text(tx, y + int(5 * s), c.Fit(cd.name, 14.0f * s, cx + cwid - tx - 4), 14.0f * s, kInk);
 						c.Text(cx + int(10 * s), y + int(23 * s), c.Fit(cd.sub, 11.0f * s, cwid - int(14 * s)), 11.0f * s, kDim);
+						if (cd.spin >= 0) {
+							c.Fill(cx + cwid - int(26 * s), y + 2, int(24 * s), ch - 4, cd.pilot ? kPilotBg : kCard);
+							Spinner(c, float(cx + cwid) - 14 * s, float(y + ch / 2), 6 * s, cd.spin, kBlue);
+						}
 					}
 					if (sel) selX = cx, selY = std::max(y, listTop), selW = cwid, selH = std::min(ch, y + ch - selY), selShip = ci > 0;
 					y += ch + int(5 * s);

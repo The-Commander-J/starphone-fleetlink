@@ -473,7 +473,7 @@ namespace
 		FakeHost h;
 		const auto dir = g_scratch / "configured";
 		std::filesystem::create_directories(dir);
-		WriteFile(dir / kIniName, "[general]\nversion=6\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
+		WriteFile(dir / kIniName, "[general]\nversion=7\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
 		h.dir = Utf8(dir);
 		Scene(h);
 		App app(h);
@@ -634,6 +634,35 @@ namespace
 		CHECK(out);
 	}
 
+	// a command on its way: a spinner on the card until the game shows the change
+	void TestBusy()
+	{
+		FakeHost h;
+		h.dir = Utf8(g_scratch);
+		Scene(h);
+		App app(h);
+		app.Start();
+		Open(app);
+		Key(app, kRight);
+		Key(app, kRight);
+		Key(app, kEnter);
+		CHECK(app.CurrentView() == App::View::kBoard);
+		Key(app, kEnter);  // the first free crew member
+		Key(app, kDown);
+		Key(app, kDown);   // station on the first ship
+		h.console.clear();
+		Key(app, kEnter);
+		CHECK(h.console.size() == 1 && h.console[0].find("AssignCrewToShip") != std::string::npos);
+		CHECK(h.timers.count("busy") && h.timers["busy"] == 120);
+		app.OnEvent({ kTimer, "busy", 0, 0, "" });
+		Save(h, "board_busy");
+		// the game moves them: the spinner stops
+		for (auto& m : h.crew)
+			if (m.id == 0x14) m.ship = h.ships[0].id;
+		for (int i = 0; i < 16 && h.timers["busy"]; ++i) app.OnEvent({ kTimer, "busy", 0, 0, "" });
+		CHECK(h.timers["busy"] == 0);
+	}
+
 	// a long crew list on one ship scrolls with the selection
 	void TestLongCrew()
 	{
@@ -686,6 +715,7 @@ int main(int argc, char** argv)
 	TestConfigured();
 	TestFleetMembers();
 	TestSaveBinding();
+	TestBusy();
 	TestLongCrew();
 	TestNoCharacter();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);

@@ -219,6 +219,20 @@ namespace Fleet
 			bool     add = false;
 		} m_check;
 		void CheckFleetChange();
+		// a command is on its way: the game (Fleet Commander's scripts) needs a moment; the cards, columns and rows
+		// it touches show a spinner until the game shows the change (or about 12 s pass)
+		struct Busy
+		{
+			Cmd      cmd = Cmd::kAssign;
+			uint32_t crew = 0, ship = 0;
+			int      age = 0;  // in steps of the "busy" timer (120 ms)
+		};
+		std::vector<Busy> m_busy;
+		int               m_spin = 0;
+		void              AddBusy(Cmd a_cmd, uint32_t a_crew, uint32_t a_ship);
+		void              StepBusy();
+		int               SpinFor(uint32_t a_crew, uint32_t a_ship) const;  // -1: not busy
+		uint32_t          m_summon = 0;  // the ship to bring over once it has a pilot
 		void                         RestoreRegulars();
 		void                         CaptureRegulars(uint32_t a_ship);  // who is aboard now becomes its regular crew
 		// game time (GameDaysPassed) of each change Fleet Link keeps, "member:0000ABCD": after loading an older save the
