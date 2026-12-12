@@ -98,10 +98,11 @@ namespace
 		std::string lastFetch;
 		void        Fetch(const std::string& k, const std::string&) override { lastFetch = k; }
 		void Console(const std::string& l) override { console.push_back(l); }
-		bool FormId(const std::string&, uint32_t& id) override
+		bool FormId(const std::string& a_edid, uint32_t& id) override
 		{
-			id = 0;
-			return false;
+			// Fleet Commander's quest and the game's Health
+			id = a_edid == "FC_QUST_Manager" ? 0x01000806u : a_edid == "Health" ? 0x000002D4u : 0u;
+			return id != 0;
 		}
 		void SetTimer(const std::string& t, uint32_t ms, bool) override { timers[t] = ms; }
 		void Dialog(const std::string& tag, const std::string&, const std::string& text, const std::string&, const std::string&) override
@@ -261,17 +262,17 @@ namespace
 		// Fleet Commander: the distance as its step, the directive for the whole fleet, crew through its quest
 		CHECK(DistanceStep(1000) == 5 && DistanceStep(2500) == 10 && DistanceStep(100) == 0 && DistanceStep(500) == 2);
 		a.step = 5;
-		CHECK(c.Lines(Cmd::kDistance, a) == std::vector<std::string>{ "00000200.setav FC_AVIF_FollowDistance 5" });
+		CHECK(c.Lines(Cmd::kDistance, a) == std::vector<std::string>{ "fl:setav 00000200 FC_AVIF_FollowDistance 5" });
 		a.value = 1;
-		CHECK(c.Lines(Cmd::kDirective, a).size() == 2 && c.Lines(Cmd::kDirective, a)[0] == "set FC_GLOB_FleeCombat to 1");
+		CHECK(c.Lines(Cmd::kDirective, a).size() == 2 && c.Lines(Cmd::kDirective, a)[0] == "fl:global FC_GLOB_FleeCombat 1");
 		a.ship = 0x0E9626;
-		CHECK(c.Lines(Cmd::kAssign, a) == std::vector<std::string>{ "cqf FC_QUST_Manager \"FC_Script_FleetManager.AssignCrewToShip\" 00000200 000E9626" });
+		CHECK(c.Lines(Cmd::kAssign, a) == std::vector<std::string>{ "cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.AssignCrewToShip\" 00000200 000E9626" });
 		{
 			const auto un = c.Lines(Cmd::kUnassign, a);
 			CHECK(un.size() == 1);
-			const auto r = Config::Resolve(un[0], [](const std::string&, uint32_t&) { return false; },
+			const auto r = Config::Resolve(un[0], [](const std::string& e, uint32_t& id) { id = e == "FC_QUST_Manager" ? 0x01000806u : 0u; return id != 0; },
 				[](const std::string& g, float& v) { v = 1; return g == "FC_GLOB_RelocateDismissedCrew"; });
-			CHECK(r == "cqf FC_QUST_Manager \"FC_Script_FleetManager.DismissCrewFromShip\" 00000200 000E9626 1");
+			CHECK(r == "cqf 01000806 \"FC_Script_FleetManager.DismissCrewFromShip\" 00000200 000E9626 1");
 		}
 		Config p = Config::Defaults();
 		p.Parse("[general]\nversion=1\n[commands]\njump = {id}.fc_jump | cgf \"FC.Jump\" {id}\ndistance = set fc_dist to {value}\n");
@@ -348,7 +349,7 @@ namespace
 		h.console.clear();
 		Key(app, kRight);
 		Key(app, kLeft);
-		CHECK(h.console.size() == 2 && h.console[0] == "00000201.setav FC_AVIF_FollowDistance 5" && h.console[1] == "00000201.setav FC_AVIF_FollowDistance 4");
+		CHECK(h.console.size() == 2 && h.console[0] == "fl:setav 00000201 FC_AVIF_FollowDistance 5" && h.console[1] == "fl:setav 00000201 FC_AVIF_FollowDistance 4");
 		Key(app, kBack);
 		CHECK(app.CurrentView() == App::View::kRadar);
 		h.ctrl = true;
@@ -474,7 +475,7 @@ namespace
 		FakeHost h;
 		const auto dir = g_scratch / "configured";
 		std::filesystem::create_directories(dir);
-		WriteFile(dir / kIniName, "[general]\nversion=4\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
+		WriteFile(dir / kIniName, "[general]\nversion=5\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
 		h.dir = Utf8(dir);
 		Scene(h);
 		App app(h);
@@ -526,7 +527,7 @@ namespace
 		CHECK(h.dialogTag == "fleet_remove");
 		h.console.clear();
 		Dialog(app, "fleet_remove", 0);
-		CHECK(h.console.size() == 1 && h.console[0] == "cqf FC_QUST_Manager \"FC_Script_FleetManager.RemoveShipFromActiveFleet\" 00000200");
+		CHECK(h.console.size() == 1 && h.console[0] == "cqf 01000806 \"FC_Script_FleetManager.RemoveShipFromActiveFleet\" 00000200");
 		CHECK(h.store[kCharacter]["fleet"].find("regulars") != std::string::npos);
 		const ShipInfo* mantis = nullptr;
 		for (const auto& s : app.Ships())
@@ -541,11 +542,11 @@ namespace
 		CHECK(h.dialogTag == "fleet_add");
 		h.console.clear();
 		Dialog(app, "fleet_add", 0);
-		CHECK(h.console.size() == 1 && h.console[0] == "cqf FC_QUST_Manager \"FC_Script_FleetManager.AddShipToActiveFleet\" 00000200");
+		CHECK(h.console.size() == 1 && h.console[0] == "cqf 01000806 \"FC_Script_FleetManager.AddShipToActiveFleet\" 00000200");
 		CHECK(h.timers.count("restore") && h.timers["restore"] == 2500);
 		h.console.clear();
 		app.OnEvent({ kTimer, "restore", 0, 0, "" });
-		CHECK(!h.console.empty() && h.console.back() == "cqf FC_QUST_Manager \"FC_Script_FleetManager.AssignPilot\" 00000010 00000200");
+		CHECK(!h.console.empty() && h.console.back() == "cqf 01000806 \"FC_Script_FleetManager.AssignPilot\" 00000010 00000200");
 		CHECK(!h.timers.count("fleetcheck"));  // no count to check without Fleet Commander's globals
 
 		// Fleet Commander refuses (limit 0): the ship shows as out again, with the reason

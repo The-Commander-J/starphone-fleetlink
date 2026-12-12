@@ -162,6 +162,9 @@ namespace Fleet
 			   ";              6 = 1250, 7 = 1500, 8 = 1750, 9 = 2000, 10 = 2500) / the distance as Fleet Commander's step\n"
 			   ";   Mehrere Zeilen mit \" | \" trennen. {quest:EditorID} = Form-ID einer Quest, {global:EditorID} = Wert einer\n"
 			   ";   globalen Variable. \" || \" trennt Alternativen: die erste, deren Quests es gibt, gilt.\n"
+			   ";   {form:EditorID} = Form-ID einer beliebigen Form (die Konsole kennt die Editor-IDs von Mods nicht).\n"
+			   ";   Fleet Link selbst: \"fl:global EditorID Wert\" setzt eine globale Variable, \"fl:setav Ref EditorID Wert\"\n"
+			   ";   einen Actor Value (beides ohne Konsole).\n"
 			   ";\n"
 			   ";   Fleet Commander (korodic): die Befehle rufen die Funktionen seines Skripts FC_Script_FleetManager auf der\n"
 			   ";   Quest FC_QUST_Manager auf, wie sein Terminal es tut. Die Direktive gilt dort fuer die ganze Flotte\n"
@@ -170,7 +173,7 @@ namespace Fleet
 			   ";   FC_QUST_Manager, as its terminal does. The directive is fleet-wide there, the distance per ship.\n"
 			   "\n"
 			   "[general]\n"
-			   "version = 4\n"
+			   "version = 5\n"
 			   "\n"
 			   "[status]\n"
 			   "; Wert (Actor Value) der Schilde eines Schiffs / the ship's shield value\n"
@@ -187,17 +190,17 @@ namespace Fleet
 			   "inventory = {id}.openactorcontainer 1\n"
 			   "; Fleet Commander: Rueckzug per GRV-Sprung wie bei seiner Direktive (das Schiff kehrt beim naechsten Sprung zurueck)\n"
 			   ";   retreat by grav jump as its directive does (the ship returns with the next jump)\n"
-			   "jump = cqf FC_QUST_Manager \"FC_Script_FleetManager.OnActorValueLessThan\" {id} Health\n"
-			   "distance = {id}.setav FC_AVIF_FollowDistance {step}\n"
-			   "directive = set FC_GLOB_FleeCombat to {value} | cqf FC_QUST_Manager \"FC_Script_FleetManager.ApplyFleeCombat\"\n"
-			   "assign = cqf FC_QUST_Manager \"FC_Script_FleetManager.AssignCrewToShip\" {id} {ship}\n"
-			   "unassign = cqf FC_QUST_Manager \"FC_Script_FleetManager.DismissCrewFromShip\" {id} {ship} {global:FC_GLOB_RelocateDismissedCrew}\n"
-			   "pilot = cqf FC_QUST_Manager \"FC_Script_FleetManager.AssignPilot\" {id} {ship}\n"
-			   "fire = cqf FC_QUST_Manager \"FC_Script_FleetManager.FireCrewMember\" {id}\n"
+			   "jump = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.OnActorValueLessThan\" {id} {form:Health}\n"
+			   "distance = fl:setav {id} FC_AVIF_FollowDistance {step}\n"
+			   "directive = fl:global FC_GLOB_FleeCombat {value} | cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.ApplyFleeCombat\"\n"
+			   "assign = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.AssignCrewToShip\" {id} {ship}\n"
+			   "unassign = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.DismissCrewFromShip\" {id} {ship} {global:FC_GLOB_RelocateDismissedCrew}\n"
+			   "pilot = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.AssignPilot\" {id} {ship}\n"
+			   "fire = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.FireCrewMember\" {id}\n"
 			   "; Schiff in die aktive Flotte / aus ihr heraus (Fleet Commander nimmt dabei die Crew vom Schiff)\n"
 			   ";   ship into / out of the active fleet (Fleet Commander takes the crew off the ship)\n"
-			   "fleet_add = cqf FC_QUST_Manager \"FC_Script_FleetManager.AddShipToActiveFleet\" {id}\n"
-			   "fleet_remove = cqf FC_QUST_Manager \"FC_Script_FleetManager.RemoveShipFromActiveFleet\" {id}\n";
+			   "fleet_add = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.AddShipToActiveFleet\" {id}\n"
+			   "fleet_remove = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.RemoveShipFromActiveFleet\" {id}\n";
 	}
 
 	void Config::Parse(const std::string& a_text)
@@ -275,12 +278,15 @@ namespace Fleet
 			std::string alt = Trim(a_line.substr(s, e - s));
 			s = e + 4;
 			bool ok = !alt.empty();
-			for (std::size_t p; ok && (p = alt.find("{quest:")) != std::string::npos;) {
-				const std::size_t q = alt.find('}', p);
-				uint32_t          id = 0;
-				if (q == std::string::npos || !a_lookup(alt.substr(p + 7, q - p - 7), id) || !id) ok = false;
-				else alt.replace(p, q - p + 1, Hex8(id));
-			}
+			// {quest:EDID} / {form:EDID}: the console does not know the editor IDs of plugin forms (Fleet Commander's
+			// quest: "Item 'FC_QUST_Manager' not found for parameter Quest"), so the form ID goes in
+			for (const std::string tag : { "{quest:", "{form:" })
+				for (std::size_t p; ok && (p = alt.find(tag)) != std::string::npos;) {
+					const std::size_t q = alt.find('}', p);
+					uint32_t          id = 0;
+					if (q == std::string::npos || !a_lookup(alt.substr(p + tag.size(), q - p - tag.size()), id) || !id) ok = false;
+					else alt.replace(p, q - p + 1, Hex8(id));
+				}
 			for (std::size_t p; ok && (p = alt.find("{global:")) != std::string::npos;) {
 				const std::size_t q = alt.find('}', p);
 				float             v = 0;

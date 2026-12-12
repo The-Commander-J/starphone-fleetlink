@@ -40,6 +40,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <sstream>
 #include <string_view>
 #include <thread>
 
@@ -58,8 +59,44 @@ namespace
 	bool Has(std::size_t a_offset) { return g_api && g_api->size >= a_offset + sizeof(void*); }
 #define HAS(fn) Has(offsetof(StarPhoneAPI, fn))
 
+	RE::ActorValueInfo* ValueInfo(const std::string& a_editorId);
+
+	// Fleet Link's own lines (the console does not know plugin editor IDs): "fl:global EDID value",
+	// "fl:setav REFID EDID value"
+	bool RunOwn(const std::string& a_line)
+	{
+		if (a_line.rfind("fl:", 0) != 0) return false;
+		std::istringstream in(a_line.substr(3));
+		std::string        op, a, b, c;
+		in >> op >> a >> b >> c;
+		bool ok = false;
+		auto run = [&]() {
+			if (op == "global") {
+				if (auto* g = RE::TESForm::LookupByEditorID<RE::TESGlobal>(a.c_str())) {
+					g->value = std::stof(b);
+					ok = true;
+				}
+			} else if (op == "setav") {
+				auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(std::uint32_t(std::stoul(a, nullptr, 16)));
+				auto* av = ValueInfo(b);
+				if (ref && av) {
+					ref->SetActorValue(*av, std::stof(c));
+					ok = true;
+				}
+			}
+		};
+		try {
+			run();
+		} catch (...) {
+			ok = false;
+		}
+		REX::INFO("fleet link: {} ({})", a_line, ok ? "done" : "failed");
+		return true;
+	}
+
 	void RunConsole(const std::string& a_line)
 	{
+		if (RunOwn(a_line)) return;
 		REX::INFO("console: {}", a_line);
 		RE::BSFixedString text{ a_line.c_str() };
 		using fn_t = void (*)(void*, std::uint32_t, void*, const RE::BSFixedString*);
