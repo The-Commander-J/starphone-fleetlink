@@ -176,13 +176,16 @@ namespace Fleet
 			   ";   FC_QUST_Manager, as its terminal does. The directive is fleet-wide there, the distance per ship.\n"
 			   "\n"
 			   "[general]\n"
-			   "version = 10\n"
+			   "version = 11\n"
 			   "\n"
 			   "[status]\n"
 			   "; Wert (Actor Value) der Schilde eines Schiffs / the ship's shield value\n"
 			   "shield_av = ShipSystemShieldsHealth\n"
 			   "; Namen, an denen die Karte Stationen erkennt (mit ; getrennt) / words in the names of stations\n"
 			   "stations = Station; Starstation; Starport; Staryard; Satellite; The Eye; The Key\n"
+			   "; Wer wen angreift, aus den Skriptfunktionen des Spiels (SpaceshipReference.GetCombatTarget); 0 = aus\n"
+			   ";   who attacks whom, from the game's script functions; 0 = off\n"
+			   "combat_script = 1\n"
 			   "\n"
 			   "[commands]\n"
 			   "; Angriff: das Schiff {id} greift {target} an (das Spiel: StartCombat) / attack\n"
@@ -237,6 +240,7 @@ namespace Fleet
 			const std::string key = Lower(Trim(line.substr(0, eq))), value = Trim(line.substr(eq + 1));
 			if (section == "general" && key == "version") version = std::atoi(value.c_str());
 			else if (section == "status" && key == "shield_av") shieldAv = value;
+			else if (section == "status" && key == "combat_script") combatScript = value != "0";
 			else if (section == "status" && key == "stations") {
 				stationWords.clear();
 				for (const auto& n : Split(value, ';'))

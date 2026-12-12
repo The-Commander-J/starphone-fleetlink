@@ -132,13 +132,14 @@ namespace Fleet
 	enum class Cmd { kAttack, kJump, kDistance, kDirective, kAssign, kUnassign, kPilot, kFire, kInventory, kFleetAdd, kFleetRemove, kSummon, kSummonAll, kSettle, kCount };
 	const char* CmdKey(Cmd a_cmd);
 
-	inline constexpr int kConfigVersion = 10;
+	inline constexpr int kConfigVersion = 11;
 
 	struct Config
 	{
 		std::map<std::string, std::string> commands;
 		std::string                        shieldAv = "ShipSystemShieldsHealth";  // [status] the ship's shield value
 		std::vector<std::string>           stationWords = { "Station", "Starstation", "Starport", "Staryard", "Satellite", "The Eye", "The Key" };
+		bool                               combatScript = true;  // [status] who attacks whom, from the game's script functions
 		int                                version = 0;
 
 		static Config      Defaults();
