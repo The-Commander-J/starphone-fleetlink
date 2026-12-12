@@ -73,7 +73,7 @@ namespace Fleet
 				for (const auto& v : a_j) CollectPaths(v, a_out);
 		}
 
-		constexpr int kMaxMenuItems = 7;
+		constexpr int kMaxMenuItems = 40;  // the menu scrolls
 	}
 
 	App::App(Host& a_host) :
@@ -1086,15 +1086,19 @@ namespace Fleet
 				add(T("Vom Schiff nehmen", "Take off the ship"), Act::kUnassign, m->id, ship->id);
 				if (!ship->home && ship->pilot != m->id && m->CanPilot()) add(T("Als Pilot einsetzen", "Make pilot"), Act::kPilot, m->id, ship->id);
 			}
-			for (const auto* s : FleetShips())
-				if (!ship || s->id != ship->id)
-					add((ship ? T("Versetzen: ", "Move to: ") : T("Stationieren: ", "Station on: ")) + s->name, Act::kAssign, m->id, s->id);
-			// skills, inventory and dismissal stay in reach when there are many ships
-			if (int(m_menu.items.size()) > kMaxMenuItems - 3) m_menu.items.resize(kMaxMenuItems - 3);
 			add(T("Fähigkeiten", "Skills"), Act::kSkills, m->id, 0);
 			add(T("Inventar", "Inventory"), Act::kInventory, m->id, 0);
 			m_menu.items.back().button.glyph = Glyph::kInventory;
 			m_menu.items.back().button.glyphColor = Rgb{ 236, 236, 230 };
+			// every ship of the player's (the list scrolls); the active fleet first, with its crew count
+			for (const auto* s : FleetShips())
+				if (!ship || s->id != ship->id) {
+					add((ship ? T("Versetzen: ", "Move to: ") : T("Stationieren: ", "Station on: ")) + s->name, Act::kAssign, m->id, s->id);
+					int aboard = 0;
+					for (const auto& c : m_crew) aboard += !c.dead && c.ship == s->id;
+					m_menu.items.back().button.right = std::to_string(aboard) + "/" + std::to_string(std::max(aboard, s->crewMax));
+					if (s->crewMax > 0 && aboard >= s->crewMax) m_menu.items.back().button.enabled = false;
+				}
 			add(T("Feuern", "Fire"), Act::kFire, m->id, 0, true);
 			break;
 		}

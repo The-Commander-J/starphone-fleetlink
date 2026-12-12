@@ -693,8 +693,14 @@ namespace
 				}
 			}
 			step = "pilot";
-			if (!s.home)
-				if (RE::Actor* pilot = ref->GetSpaceshipPilot(); pilot && crew.count(pilot->GetFormID())) s.pilot = pilot->GetFormID();
+			if (!s.home) {
+				// Fleet Commander's pilot: its keyword links the ship to the pilot (also for ships that are not around)
+				static auto* assigned = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("FC_KYWD_AssignedPilot");
+				if (assigned)
+					if (auto* linked = ref->GetLinkedRef(assigned); linked && crew.count(linked->GetFormID())) s.pilot = linked->GetFormID();
+				if (!s.pilot)
+					if (RE::Actor* pilot = ref->GetSpaceshipPilot(); pilot && crew.count(pilot->GetFormID())) s.pilot = pilot->GetFormID();
+			}
 			step = "fleet commander";
 			if (!s.home) {
 				// Fleet Commander: the follow distance is a step on the ship (FC_AVIF_FollowDistance), the directive a

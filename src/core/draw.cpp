@@ -341,14 +341,24 @@ namespace Fleet
 			const int   rowH = int(38 * s), pad = int(14 * s);
 			const int   ind = m.red ? int(20 * s) : 0;  // the warning triangle in front of an illegal order
 			std::vector<std::string> note = m.note.empty() ? std::vector<std::string>{} : c.Wrap(m.note, nf, w - 2 * pad - ind, 3);
-			const int   h = int(34 * s) + rowH * int(m.items.size()) + int(10 * s) + (note.empty() ? 0 : int(note.size()) * int(nf * 1.45f) + int(16 * s));
+			// long lists (a crew member and many ships) scroll: a window of rows around the selection
+			const int   n = int(m.items.size());
+			const int   fixed = int(34 * s) + int(10 * s) + (note.empty() ? 0 : int(note.size()) * int(nf * 1.45f) + int(16 * s));
+			const int   vis = std::clamp((g.promptTop - int(14 * s) - fixed) / std::max(1, rowH), 3, std::max(3, n));
+			const int   shown = std::min(n, vis);
+			const int   first = n > vis ? std::clamp(m.sel - vis / 2, 0, n - vis) : 0;
+			const int   h = fixed + rowH * shown;
 			y = std::clamp(y, int(8 * s), g.promptTop - h - int(6 * s));
 			const Rgb edge = m.red ? kRedLine : kInk;
 			c.Fill(x, y, w, h, m.red ? kRedBg : Rgb{ 24, 32, 43 });
 			c.Frame(x, y, w, h, std::max(2, int(2 * s)), edge);
-			c.Text(x + pad, y + int(11 * s), c.Fit(m.title, tf, w - 2 * pad), tf, m.red ? kRed : kDim);
+			std::string more;
+			if (n > vis) more = std::string(first > 0 ? "\xe2\x96\xb2" : "") + (first + vis < n ? "\xe2\x96\xbc" : "") + " " + std::to_string(m.sel + 1) + "/" + std::to_string(n);
+			const int mw = more.empty() ? 0 : c.TextWidth(more, tf);
+			c.Text(x + pad, y + int(11 * s), c.Fit(m.title, tf, w - 2 * pad - mw - int(8 * s)), tf, m.red ? kRed : kDim);
+			if (mw) c.Text(x + w - pad - mw, y + int(11 * s), more, tf, kDim);
 			int ry = y + int(34 * s);
-			for (int i = 0; i < int(m.items.size()); ++i, ry += rowH) {
+			for (int i = first; i < first + shown; ++i, ry += rowH) {
 				const Button& b = m.items[std::size_t(i)];
 				if (i == m.sel) {
 					c.Fill(x + 3, ry, w - 6, rowH, Rgb{ 42, 54, 68 });

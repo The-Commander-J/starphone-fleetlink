@@ -422,19 +422,15 @@ namespace
 		CHECK(app.MenuOpen());
 		Save(h, a_tag + "board_menu");
 		for (int i = 0; i < 10; ++i) Key(app, kDown);
-		// to "Skills": the second last line
+		// a free crew member: skills, inventory, every ship, fire
 		Key(app, kBack);
 		Key(app, kEnter);
-		Key(app, kUp);
-		Key(app, kUp);
+		Key(app, kDown);
 		h.console.clear();
 		Key(app, kEnter);  // the crew member's inventory
 		CHECK(h.console.size() == 1 && h.console[0] == "00000014.openactorcontainer 1");
 		Key(app, kEnter);
-		Key(app, kUp);
-		Key(app, kUp);
-		Key(app, kUp);
-		Key(app, kEnter);
+		Key(app, kEnter);  // skills: the first line
 		Save(h, a_tag + "board_skills");
 		Key(app, kBack);
 		Key(app, kRight);
