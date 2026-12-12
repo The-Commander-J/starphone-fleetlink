@@ -694,12 +694,9 @@ namespace
 			}
 			step = "pilot";
 			if (!s.home) {
-				// Fleet Commander's pilot: its keyword links the ship to the pilot (also for ships that are not around)
-				static auto* assigned = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("FC_KYWD_AssignedPilot");
-				if (assigned)
-					if (auto* linked = ref->GetLinkedRef(assigned); linked && crew.count(linked->GetFormID())) s.pilot = linked->GetFormID();
-				if (!s.pilot)
-					if (RE::Actor* pilot = ref->GetSpaceshipPilot(); pilot && crew.count(pilot->GetFormID())) s.pilot = pilot->GetFormID();
+				// the seated pilot (ships around); Fleet Commander's own link (FC_KYWD_AssignedPilot) cannot be read here:
+				// CommonLibSF has no address for GetLinkedRef in this game version, so the app keeps the pilots it set
+				if (RE::Actor* pilot = ref->GetSpaceshipPilot(); pilot && crew.count(pilot->GetFormID())) s.pilot = pilot->GetFormID();
 			}
 			step = "fleet commander";
 			if (!s.home) {

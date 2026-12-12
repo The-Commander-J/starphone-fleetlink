@@ -201,6 +201,7 @@ namespace Fleet
 		std::map<uint32_t, int>  m_distance;   // ship -> metres (set through Fleet Link)
 		std::map<uint32_t, int>  m_directive;  // ship -> Directive
 		std::map<uint32_t, std::string> m_picture;  // ship -> photo path
+		std::map<uint32_t, int>  m_pilotOf;    // ship -> its pilot as set through Fleet Link (the id's bits; 0: none)
 		std::map<uint32_t, int>  m_known;      // crew -> 1: seen as the player's crew (stamped: follows the save)
 		std::map<uint32_t, int>  m_member;     // ship -> 1 added to / 0 taken out of the active fleet through Fleet Link
 		struct Regulars
@@ -224,6 +225,7 @@ namespace Fleet
 		// changes made later in the game are dropped, so the phone's character store follows the save
 		std::map<std::string, double> m_time;
 		void                          Stamp(const char* a_kind, uint32_t a_id);
+		void                          NotePilot(uint32_t a_crew, uint32_t a_ship);  // a_ship 0: flies nothing now
 
 		std::vector<std::string>        m_photos;  // the phone's photos, newest first
 		std::map<std::string, Image>    m_images;  // decoded pictures (empty: unreadable)

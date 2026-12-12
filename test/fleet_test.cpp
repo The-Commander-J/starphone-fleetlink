@@ -546,6 +546,11 @@ namespace
 		app.OnEvent({ kTimer, "restore", 0, 0, "" });
 		CHECK(!h.console.empty() && h.console.back() == "cqf 01000806 \"FC_Script_FleetManager.AssignPilot\" 00000010 00000200");
 		CHECK(!h.timers.count("fleetcheck"));  // no count to check without Fleet Commander's globals
+		// the pilot Fleet Link set is kept (Fleet Commander's own link cannot be read)
+		{
+			const auto st = nlohmann::json::parse(h.store[kCharacter]["fleet"], nullptr, false);
+			CHECK(st.is_object() && st["pilot"].contains("00000200") && st["pilot"]["00000200"] == 0x10);
+		}
 
 		// Fleet Commander refuses (limit 0): the ship shows as out again, with the reason
 		h.globals["FC_GLOB_NumShipsActiveFleet"] = 2;

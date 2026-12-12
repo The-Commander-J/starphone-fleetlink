@@ -140,6 +140,7 @@ namespace Fleet
 		m_member.clear();
 		m_regulars.clear();
 		m_known.clear();
+		m_pilotOf.clear();
 		m_time.clear();
 		float      nowF = 0.0f;
 		const bool knowNow = m_host.GlobalValue("GameDaysPassed", nowF);
@@ -174,7 +175,7 @@ namespace Fleet
 									if (const uint32_t m = ParseHex(c.get<std::string>())) r.crew.push_back(m);
 						m_regulars[id] = r;
 					}
-				for (const auto& [key, map] : { std::pair<const char*, std::map<uint32_t, int>*>{ "distance", &m_distance }, { "directive", &m_directive }, { "member", &m_member }, { "known", &m_known } })
+				for (const auto& [key, map] : { std::pair<const char*, std::map<uint32_t, int>*>{ "distance", &m_distance }, { "directive", &m_directive }, { "member", &m_member }, { "known", &m_known }, { "pilot", &m_pilotOf } })
 					if (j.contains(key) && j[key].is_object())
 						for (const auto& [k, v] : j[key].items())
 							if (const uint32_t id = ParseHex(k); id) {
@@ -209,6 +210,8 @@ namespace Fleet
 		for (const auto& [id, v] : m_picture) j["picture"][Hex8(id)] = v;
 		j["member"] = nlohmann::json::object();
 		for (const auto& [id, v] : m_member) j["member"][Hex8(id)] = stamped("member", id, v);
+		j["pilot"] = nlohmann::json::object();
+		for (const auto& [id, v] : m_pilotOf) j["pilot"][Hex8(id)] = stamped("pilot", id, v);
 		j["known"] = nlohmann::json::object();
 		for (const auto& [id, v] : m_known) j["known"][Hex8(id)] = stamped("known", id, v);
 		j["regulars"] = nlohmann::json::object();
@@ -250,6 +253,10 @@ namespace Fleet
 				if (s.home) continue;
 				// added or taken out through Fleet Link (Fleet Commander does not tell which ships are in its fleet)
 				if (const auto it = m_member.find(s.id); it != m_member.end()) s.fleet = it->second != 0;
+				// the pilot Fleet Link set, while that person is still aboard
+				if (!s.pilot)
+					if (const auto it = m_pilotOf.find(s.id); it != m_pilotOf.end() && it->second)
+						if (const CrewMember* m = Member(uint32_t(it->second)); m && !m->dead && m->ship == s.id) s.pilot = m->id;
 				if (s.follow >= 0) m_distance[s.id] = s.follow;
 				if (s.fleet && s.directive != Directive::kUnknown) m_directive[s.id] = int(s.directive);
 			}
@@ -605,6 +612,7 @@ namespace Fleet
 			a.id = a_item.id, a.ship = a_item.other;
 			const Cmd cmd = a_item.act == Act::kAssign ? Cmd::kAssign : a_item.act == Act::kUnassign ? Cmd::kUnassign : Cmd::kPilot;
 			if (!Run(cmd, a)) return;
+			NotePilot(a.id, cmd == Cmd::kPilot ? a.ship : 0);
 			m_host.Sound("ok");
 			m_menu.open = false;
 			Refresh(true);
@@ -939,7 +947,7 @@ namespace Fleet
 			if (free(p)) {
 				Config::Args a;
 				a.id = p, a.ship = ship;
-				Run(Cmd::kPilot, a);
+				if (Run(Cmd::kPilot, a)) NotePilot(p, ship);
 			}
 		m_host.Log("regular crew of " + sh->name + ": " + std::to_string(aboard) + " aboard, " + std::to_string(missing.size()) + " missing");
 		if (!missing.empty()) {
@@ -1456,6 +1464,23 @@ namespace Fleet
 		m_host.Dialog("info", c.add ? T("Nicht hinzugefügt", "Not added") : T("Nicht entfernt", "Not removed"), name + ":" + why, "OK", "");
 		Refresh(true);
 		if (m_shown) Redraw();
+	}
+
+	void App::NotePilot(uint32_t a_crew, uint32_t a_ship)
+	{
+		bool changed = false;
+		for (auto& [ship, pilot] : m_pilotOf)
+			if (uint32_t(pilot) == a_crew && ship != a_ship) {
+				pilot = 0;
+				Stamp("pilot", ship);
+				changed = true;
+			}
+		if (a_ship) {
+			m_pilotOf[a_ship] = int(a_crew);
+			Stamp("pilot", a_ship);
+			changed = true;
+		}
+		if (changed) SaveCharacter();
 	}
 
 	void App::CaptureRegulars(uint32_t a_ship)
