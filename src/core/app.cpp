@@ -227,6 +227,33 @@ namespace Fleet
 
 	void App::Refresh(bool a_ships)
 	{
+		// the ship lists sort by state (pilot, crew): the selection stays on its ship
+		uint32_t keepCol = 0, keepFleet = 0;
+		if (a_ships) {
+			const auto cols = BoardColumns();
+			if (m_col >= 0 && m_col < int(cols.size())) keepCol = cols[std::size_t(m_col)].ship;
+			const auto ships = FleetShips();
+			if (m_fleetSel >= 0 && m_fleetSel < int(ships.size())) keepFleet = ships[std::size_t(m_fleetSel)]->id;
+		}
+		RefreshLists(a_ships);
+		if (a_ships) {
+			const auto cols = BoardColumns();
+			for (int i = 0; keepCol && i < int(cols.size()); ++i)
+				if (cols[std::size_t(i)].ship == keepCol) {
+					if (m_col != i) {
+						m_first = std::clamp(m_first + i - m_col, 0, std::max(0, int(cols.size()) - 2));
+						m_scroll = float(m_first);
+					}
+					m_col = i;
+				}
+			const auto ships = FleetShips();
+			for (int i = 0; keepFleet && i < int(ships.size()); ++i)
+				if (ships[std::size_t(i)]->id == keepFleet) m_fleetSel = i;
+		}
+	}
+
+	void App::RefreshLists(bool a_ships)
+	{
 		SpaceView v;
 		if (!m_host.Space(m_config, m_settings.cargo, v)) v = SpaceView{};
 		m_space = std::move(v);
@@ -282,24 +309,12 @@ namespace Fleet
 
 	// ---- the map ----
 
-	// what the game does not tell about ships' fights: who was ordered to attack whom, and which neutral ships became
-	// enemies (attacked by order, or hit: their hull or shields fell)
+	// what the game does not tell about ships' fights: who was ordered to attack whom, and the neutral ships attacked
+	// by order (enemies now)
 	void App::MarkCombat()
 	{
 		std::set<uint32_t> here;
 		for (const auto& c : m_space.contacts) here.insert(c.id);
-		for (auto& c : m_space.contacts) {
-			if (c.kind != Kind::kShip || c.side == Side::kPlayer || c.side == Side::kFleet) continue;
-			auto [it, fresh] = m_health.try_emplace(c.id, c.hull, c.shield);
-			if (!fresh) {
-				const auto [hull, shield] = it->second;
-				if ((hull >= 0 && c.hull >= 0 && c.hull < hull - 0.02f) || (shield >= 0 && c.shield >= 0 && c.shield < shield - 0.02f)) {
-					if (m_hostile.insert(c.id).second) m_host.Log("map: " + Hex8(c.id) + " " + c.name + " took damage: enemy");
-				}
-				it->second = { c.hull, c.shield };
-			}
-		}
-		std::erase_if(m_health, [&](const auto& e) { return !here.count(e.first); });
 		std::erase_if(m_orders, [&](const auto& e) { return !here.count(e.second); });
 		for (auto& c : m_space.contacts) {
 			if (c.side == Side::kNeutral && c.kind == Kind::kShip && m_hostile.count(c.id)) c.side = Side::kEnemy;
@@ -644,7 +659,11 @@ namespace Fleet
 		case Act::kPilot: {
 			Config::Args a;
 			a.id = a_item.id, a.ship = a_item.other;
-			const Cmd cmd = a_item.act == Act::kAssign ? Cmd::kAssign : a_item.act == Act::kUnassign ? Cmd::kUnassign : Cmd::kPilot;
+			Cmd cmd = a_item.act == Act::kAssign ? Cmd::kAssign : a_item.act == Act::kUnassign ? Cmd::kUnassign : Cmd::kPilot;
+			// stationed with Piloting on a ship without a pilot: the pilot (Fleet Commander boards them as crew too)
+			if (cmd == Cmd::kAssign)
+				if (const ShipInfo* sh = Ship(a.ship); sh && !sh->home && !sh->pilot && m_config.Has(Cmd::kPilot))
+					if (const CrewMember* m = Member(a.id); m && m->CanPilot()) cmd = Cmd::kPilot;
 			if (!Run(cmd, a)) return;
 			NotePilot(a.id, cmd == Cmd::kPilot ? a.ship : 0);
 			AddBusy(cmd, a.id, a.ship);
@@ -690,15 +709,28 @@ namespace Fleet
 
 	// ---- ships ----
 
+	bool App::Deployed(const ShipInfo* a_ship) const
+	{
+		// an escort flying with the player: its crew stays as it is until it jumps away or leaves the fleet
+		return a_ship && !a_ship->home && a_ship->fleet && a_ship->distance >= 0 && m_space.inSpace;
+	}
+
 	std::vector<const ShipInfo*> App::FleetShips() const
 	{
 		std::vector<const ShipInfo*> out;
 		for (const auto& s : m_ships)
 			if (s.home) out.push_back(&s);
+		// then ready to fly first (a pilot), then ships with crew, then the active fleet before the rest
+		std::vector<const ShipInfo*> rest;
 		for (const auto& s : m_ships)
-			if (!s.home && s.fleet) out.push_back(&s);
-		for (const auto& s : m_ships)
-			if (!s.home && !s.fleet) out.push_back(&s);
+			if (!s.home) rest.push_back(&s);
+		auto rank = [this](const ShipInfo* a_s) {
+			bool crew = false;
+			for (const auto& m : m_crew) crew = crew || (!m.dead && m.ship == a_s->id);
+			return (a_s->pilot ? 4 : 0) + (crew ? 2 : 0) + (a_s->fleet ? 1 : 0);
+		};
+		std::stable_sort(rest.begin(), rest.end(), [&](const ShipInfo* a, const ShipInfo* b) { return rank(a) > rank(b); });
+		out.insert(out.end(), rest.begin(), rest.end());
 		return out;
 	}
 
@@ -1140,7 +1172,11 @@ namespace Fleet
 			const CrewMember* m = Member(a_card.id);
 			if (!m) return;
 			m_menu.title = Upper(m->name);
-			if (ship) {
+			const bool locked = Deployed(ship);
+			if (locked) {
+				add(T("Im Einsatz: Crew erst nach dem Absprung änderbar", "Deployed: crew changes after it jumps away"), Act::kNone, 0, 0);
+				m_menu.items.back().button.enabled = false;
+			} else if (ship) {
 				add(T("Vom Schiff nehmen", "Take off the ship"), Act::kUnassign, m->id, ship->id);
 				if (!ship->home && ship->pilot != m->id && m->CanPilot()) add(T("Als Pilot einsetzen", "Make pilot"), Act::kPilot, m->id, ship->id);
 			}
@@ -1156,13 +1192,23 @@ namespace Fleet
 					for (const auto& c : m_crew) aboard += !c.dead && c.ship == s->id;
 					m_menu.items.back().button.right = std::to_string(aboard) + "/" + std::to_string(std::max(aboard, s->crewMax));
 					if (s->crewMax > 0 && aboard >= s->crewMax) m_menu.items.back().button.enabled = false;
+					if (locked || Deployed(s)) {
+						m_menu.items.back().button.enabled = false;
+						if (Deployed(s)) m_menu.items.back().button.right = T("im Einsatz", "deployed");
+					}
 				}
 			add(T("Feuern", "Fire"), Act::kFire, m->id, 0, true);
+			if (locked) m_menu.items.back().button.enabled = false;
 			break;
 		}
 		case BoardCard::kAdd: {
 			if (!ship) return;
 			m_menu.title = Upper(ship->name) + T(": CREW STATIONIEREN", ": STATION CREW");
+			if (Deployed(ship)) {
+				add(T("Im Einsatz: Crew erst nach dem Absprung änderbar", "Deployed: crew changes after it jumps away"), Act::kNone, 0, 0);
+				m_menu.items.back().button.enabled = false;
+				break;
+			}
 			for (const auto& m : m_crew)
 				if (!m.dead && !m.ship) add(m.name, Act::kAssign, m.id, ship->id);
 			if (m_menu.items.empty()) {
@@ -1174,6 +1220,11 @@ namespace Fleet
 		case BoardCard::kNeedPilot: {
 			if (!ship) return;
 			m_menu.title = Upper(ship->name) + T(": PILOT EINSETZEN", ": ASSIGN PILOT");
+			if (Deployed(ship)) {
+				add(T("Im Einsatz: Crew erst nach dem Absprung änderbar", "Deployed: crew changes after it jumps away"), Act::kNone, 0, 0);
+				m_menu.items.back().button.enabled = false;
+				break;
+			}
 			for (const auto& m : m_crew)
 				if (!m.dead && m.CanPilot()) {
 					add(m.name, Act::kPilot, m.id, ship->id);
@@ -1658,7 +1709,6 @@ namespace Fleet
 		m_directive.clear();
 		m_orders.clear();
 		m_hostile.clear();
-		m_health.clear();
 		m_menu.open = false;
 		m_skills = false;
 		m_mapSel = 0;

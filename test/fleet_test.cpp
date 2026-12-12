@@ -537,8 +537,7 @@ namespace
 		for (const auto& s : app.Ships())
 			if (s.id == 0x200) mantis = &s;
 		CHECK(mantis && !mantis->fleet);
-		// now below the escorts: home, Starhawk, Mantis Vanguard, Razorleaf
-		Key(app, kDown);
+		// still ready to fly (its pilot aboard): it keeps its place, and the selection stays on it
 		Save(h, "fleet_out");
 		Key(app, kEnter);
 		Key(app, kDown);  // add to the fleet
@@ -586,7 +585,8 @@ namespace
 		CHECK(h.known.size() >= 2);
 		// what the game says counts again (here: the scene's own fleet flag)
 		const auto stored = nlohmann::json::parse(h.store[kCharacter]["fleet"], nullptr, false);
-		CHECK(stored.is_object() && stored["member"].size() == 1 && stored["member"].contains("00000200"));
+		// the refused add took Fleet Link's own entry away: what the game says counts again
+		CHECK(stored.is_object() && !stored["member"].contains("00000200"));
 	}
 
 	// changes follow the save: one made later in the game than the loaded save is dropped; the first add keeps the crew
@@ -669,6 +669,39 @@ namespace
 		CHECK(h.timers["busy"] == 0);
 	}
 
+	// stationed with Piloting on a ship without a pilot: the pilot; an escort flying with the player keeps its crew
+	void TestPilotAndDeployed()
+	{
+		FakeHost h;
+		h.dir = Utf8(g_scratch);
+		Scene(h);
+		App app(h);
+		app.Start();
+		Open(app);
+		Key(app, kRight);
+		Key(app, kRight);
+		Key(app, kEnter);
+		CHECK(app.CurrentView() == App::View::kBoard);
+		Key(app, kDown);
+		Key(app, kEnter);  // the second free crew member: Andromeda Kepler (Piloting)
+		CHECK(app.MenuOpen());
+		const auto items = app.MenuItems();
+		int razor = -1;
+		bool hawkLocked = false;
+		for (int i = 0; i < int(items.size()); ++i) {
+			if (items[std::size_t(i)].first.find("Razorleaf") != std::string::npos) razor = i;
+			if (items[std::size_t(i)].first.find("Starhawk") != std::string::npos) hawkLocked = !items[std::size_t(i)].second;
+		}
+		CHECK(hawkLocked);  // around the player: deployed
+		CHECK(razor > 0);
+		for (int i = 0; i < 20 && app.MenuSelection() != razor; ++i) Key(app, kDown);
+		CHECK(app.MenuSelection() == razor);
+		h.console.clear();
+		Key(app, kEnter);
+		CHECK(h.console.size() == 1 && h.console[0].find("AssignPilot\" 00000015 00000202") != std::string::npos);
+		Save(h, "board_pilot");
+	}
+
 	// a long crew list on one ship scrolls with the selection
 	void TestLongCrew()
 	{
@@ -722,6 +755,7 @@ int main(int argc, char** argv)
 	TestFleetMembers();
 	TestSaveBinding();
 	TestBusy();
+	TestPilotAndDeployed();
 	TestLongCrew();
 	TestNoCharacter();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);

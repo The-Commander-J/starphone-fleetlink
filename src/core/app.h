@@ -95,6 +95,14 @@ namespace Fleet
 		const Config&                  CurrentConfig() const { return m_config; }
 		uint32_t                       MapSelection() const { return m_mapSel; }
 		bool                           MenuOpen() const { return m_menu.open; }
+		// for the tests: the open menu's labels (with the right text), whether each can be chosen, and the selection
+		std::vector<std::pair<std::string, bool>> MenuItems() const
+		{
+			std::vector<std::pair<std::string, bool>> out;
+			for (const auto& it : m_menu.items) out.push_back({ it.button.label + "|" + it.button.right, it.button.enabled });
+			return out;
+		}
+		int MenuSelection() const { return m_menu.sel; }
 		int                            SelectedTile() const { return m_tile; }
 
 	private:
@@ -165,6 +173,8 @@ namespace Fleet
 			std::vector<BoardCard> cards;     // in the drawn order
 		};
 		std::vector<BoardColumn> BoardColumns() const;
+		bool                     Deployed(const ShipInfo* a_ship) const;
+		void                     RefreshLists(bool a_ships);
 		int                      BoardKey(int a_key);
 		void                     OpenCardMenu(const BoardColumn& a_col, const BoardCard& a_card);
 		const CrewMember*        Member(uint32_t a_id) const;
@@ -212,7 +222,6 @@ namespace Fleet
 		std::map<uint32_t, Regulars> m_regulars;  // ship -> its regular crew, kept when it leaves the fleet
 		std::map<uint32_t, uint32_t> m_orders;   // escort -> the ship it was ordered to attack (the game does not tell)
 		std::set<uint32_t>           m_hostile;  // ships attacked by order or seen taking damage: red on the map
-		std::map<uint32_t, std::pair<float, float>> m_health;  // contact -> hull, shield at the last look
 		void                         MarkCombat();
 		uint32_t                     m_restore = 0;  // the ship whose regular crew goes back aboard next
 		// after adding or removing: whether Fleet Commander's count of active ships changed (it refuses beyond its limit)
