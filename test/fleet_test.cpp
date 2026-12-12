@@ -56,6 +56,7 @@ namespace
 		std::string                        dir;
 		float                              days = -1.0f;  // GameDaysPassed; below 0: unknown
 		std::map<std::string, float>       globals;
+		std::vector<uint32_t>              known;
 
 		bool GlobalValue(const std::string& a_id, float& a_v) override
 		{
@@ -67,6 +68,7 @@ namespace
 			a_v = days;
 			return true;
 		}
+		void KnownCrew(const std::vector<uint32_t>& a_ids) override { known = a_ids; }
 		void SetPage(const std::string& a_json) override { page = a_json; }
 		void SetImage(const std::string& a_name, const Image* a_image) override
 		{
@@ -271,7 +273,7 @@ namespace
 			const auto un = c.Lines(Cmd::kUnassign, a);
 			CHECK(un.size() == 1);
 			const auto r = Config::Resolve(un[0], [](const std::string& e, uint32_t& id) { id = e == "FC_QUST_Manager" ? 0x01000806u : 0u; return id != 0; },
-				[](const std::string& g, float& v) { v = 1; return g == "FC_GLOB_RelocateDismissedCrew"; });
+				[](const std::string&, float&) { return false; });
 			CHECK(r == "cqf 01000806 \"FC_Script_FleetManager.DismissCrewFromShip\" 00000200 000E9626 1");
 		}
 		Config p = Config::Defaults();
@@ -475,7 +477,7 @@ namespace
 		FakeHost h;
 		const auto dir = g_scratch / "configured";
 		std::filesystem::create_directories(dir);
-		WriteFile(dir / kIniName, "[general]\nversion=5\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
+		WriteFile(dir / kIniName, "[general]\nversion=6\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
 		h.dir = Utf8(dir);
 		Scene(h);
 		App app(h);
@@ -570,6 +572,11 @@ namespace
 		CHECK(h.timers.count("fleetcheck") && h.timers["fleetcheck"] == 2000);
 		app.OnEvent({ kTimer, "fleetcheck", 0, 0, "" });
 		CHECK(h.dialogTag == "info" && h.dialogText.find("Raumschiffkommando") != std::string::npos);
+		// crew seen once stays known, so a dismissed one (on no list) is still asked for
+		h.crew.erase(h.crew.begin());
+		app.OnEvent({ kTimer, "tick", 0, 0, "" });
+		for (int i = 0; i < 5; ++i) app.OnEvent({ kTimer, "tick", 0, 0, "" });
+		CHECK(h.known.size() >= 2);
 		// what the game says counts again (here: the scene's own fleet flag)
 		const auto stored = nlohmann::json::parse(h.store[kCharacter]["fleet"], nullptr, false);
 		CHECK(stored.is_object() && stored["member"].size() == 1 && stored["member"].contains("00000200"));

@@ -50,6 +50,9 @@ namespace Fleet
 		virtual bool Space(const Config& a_config, bool a_cargo, SpaceView& a_out) = 0;
 		// the player's ships (the home ship first) and their crew, assigned or not
 		virtual void Ships(std::vector<ShipInfo>& a_ships, std::vector<CrewMember>& a_crew) = 0;
+		// crew Fleet Link has seen before: listed even when no ship or outpost holds them (Fleet Commander's
+		// "dismiss" leaves them on no list at all)
+		virtual void KnownCrew(const std::vector<uint32_t>&) {}
 		// a held Ctrl on the PC (the phone passes only its six keys): every name on the map while it is held
 		virtual bool CtrlHeld() { return false; }
 		// the phone's data as JSON (kFetch answers): "photos" lists the pictures taken with the phone
@@ -198,6 +201,7 @@ namespace Fleet
 		std::map<uint32_t, int>  m_distance;   // ship -> metres (set through Fleet Link)
 		std::map<uint32_t, int>  m_directive;  // ship -> Directive
 		std::map<uint32_t, std::string> m_picture;  // ship -> photo path
+		std::map<uint32_t, int>  m_known;      // crew -> 1: seen as the player's crew (stamped: follows the save)
 		std::map<uint32_t, int>  m_member;     // ship -> 1 added to / 0 taken out of the active fleet through Fleet Link
 		struct Regulars
 		{

@@ -139,6 +139,7 @@ namespace Fleet
 		m_picture.clear();
 		m_member.clear();
 		m_regulars.clear();
+		m_known.clear();
 		m_time.clear();
 		float      nowF = 0.0f;
 		const bool knowNow = m_host.GlobalValue("GameDaysPassed", nowF);
@@ -173,7 +174,7 @@ namespace Fleet
 									if (const uint32_t m = ParseHex(c.get<std::string>())) r.crew.push_back(m);
 						m_regulars[id] = r;
 					}
-				for (const auto& [key, map] : { std::pair<const char*, std::map<uint32_t, int>*>{ "distance", &m_distance }, { "directive", &m_directive }, { "member", &m_member } })
+				for (const auto& [key, map] : { std::pair<const char*, std::map<uint32_t, int>*>{ "distance", &m_distance }, { "directive", &m_directive }, { "member", &m_member }, { "known", &m_known } })
 					if (j.contains(key) && j[key].is_object())
 						for (const auto& [k, v] : j[key].items())
 							if (const uint32_t id = ParseHex(k); id) {
@@ -208,6 +209,8 @@ namespace Fleet
 		for (const auto& [id, v] : m_picture) j["picture"][Hex8(id)] = v;
 		j["member"] = nlohmann::json::object();
 		for (const auto& [id, v] : m_member) j["member"][Hex8(id)] = stamped("member", id, v);
+		j["known"] = nlohmann::json::object();
+		for (const auto& [id, v] : m_known) j["known"][Hex8(id)] = stamped("known", id, v);
 		j["regulars"] = nlohmann::json::object();
 		for (const auto& [id, r] : m_regulars) {
 			nlohmann::json crew = nlohmann::json::array();
@@ -225,7 +228,23 @@ namespace Fleet
 		if (!m_host.Space(m_config, m_settings.cargo, v)) v = SpaceView{};
 		m_space = std::move(v);
 		if (a_ships) {
+			{
+				std::vector<uint32_t> known;
+				for (const auto& [id, v] : m_known)
+					if (v) known.push_back(id);
+				m_host.KnownCrew(known);
+			}
 			m_host.Ships(m_ships, m_crew);
+			if (m_charLoaded) {
+				bool added = false;
+				for (const auto& m : m_crew)
+					if (!m.dead && !m_known.count(m.id)) {
+						m_known[m.id] = 1;
+						Stamp("known", m.id);
+						added = true;
+					}
+				if (added) SaveCharacter();
+			}
 			// what Fleet Commander has set wins over what Fleet Link remembers
 			for (auto& s : m_ships) {
 				if (s.home) continue;
@@ -1386,6 +1405,9 @@ namespace Fleet
 						Refresh(true);
 					}
 				} else if (ev.target == "fire" && Run(Cmd::kFire, a)) {
+					m_known[m_pending] = 0;  // gone for good
+					Stamp("known", m_pending);
+					SaveCharacter();
 					m_host.Sound("ok");
 					m_menu.open = false;
 					Refresh(true);

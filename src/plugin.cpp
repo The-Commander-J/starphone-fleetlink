@@ -168,6 +168,7 @@ namespace
 	}
 
 	std::set<std::uint32_t> g_crewIds;  // everyone found as crew by the last read of ships and crew
+	std::vector<std::uint32_t> g_knownCrew;  // crew the app has seen before (listed even when on no list)
 
 	bool IsCrew(RE::Actor* a_actor)
 	{
@@ -654,6 +655,13 @@ namespace
 			for (auto* f : CrewFactions()) in = in || a->IsInFaction(f);
 			if (in) crew[id] = a;
 		}
+		// crew the app has seen before and nothing lists now: dismissed by Fleet Commander (on no ship, no outpost,
+		// out of the crew faction), still the player's
+		for (const auto id : g_knownCrew)
+			if (!crew.count(id)) {
+				auto keep = [&]() { take(id); };
+				Guard("known crew", id, keep);
+			}
 		g_crewIds.clear();
 		for (const auto& [id, a] : crew) g_crewIds.insert(id);
 
@@ -889,6 +897,8 @@ namespace
 			}
 			return WinLang::GermanWindows();
 		}
+
+		void KnownCrew(const std::vector<uint32_t>& a_ids) override { g_knownCrew = a_ids; }
 
 		void Post(Fleet::Job a_job) override { m_worker.Post(std::move(a_job)); }
 

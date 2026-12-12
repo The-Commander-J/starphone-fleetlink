@@ -52,7 +52,7 @@ Fleet Commander (aus seinen Skripten in `fleet commander - main.ba2`):
 | `directive` | `fl:global FC_GLOB_FleeCombat {value} \| cqf {form:FC_QUST_Manager} "FC_Script_FleetManager.ApplyFleeCombat"` | Gilt für die ganze Flotte |
 | `jump` | `cqf … "FC_Script_FleetManager.OnActorValueLessThan" {id} Health` | Sein Rückzug: GRV-Sprung aus dem Kampf, Hülle und Schild werden aufgefüllt; das Schiff kommt beim nächsten Sprung mit |
 | `assign` | `cqf … "FC_Script_FleetManager.AssignCrewToShip" {id} {ship}` | |
-| `unassign` | `cqf … "FC_Script_FleetManager.DismissCrewFromShip" {id} {ship} {global:FC_GLOB_RelocateDismissedCrew}` | |
+| `unassign` | `cqf … "FC_Script_FleetManager.DismissCrewFromShip" {id} {ship} 1` | Fleet Commander bringt die Person zurück (aufs Heimatschiff oder an ihren Stammplatz, je nach seiner Einstellung); Fleet Link listet sie weiter als freie Crew |
 | `pilot` | `cqf … "FC_Script_FleetManager.AssignPilot" {id} {ship}` | |
 | `fire` | `cqf … "FC_Script_FleetManager.FireCrewMember" {id}` | |
 | `fleet_add` | `cqf … "FC_Script_FleetManager.AddShipToActiveFleet" {id}` | Nimmt die bisherige Crew vom Schiff; höchstens so viele Schiffe, wie der Rang in Raumschiffkommando erlaubt |
