@@ -129,6 +129,7 @@ namespace Fleet
 		case Cmd::kFleetRemove: return "fleet_remove";
 		case Cmd::kSummon: return "summon";
 		case Cmd::kSummonAll: return "summon_all";
+		case Cmd::kSettle: return "settle";
 		default: return "";
 		}
 	}
@@ -175,7 +176,7 @@ namespace Fleet
 			   ";   FC_QUST_Manager, as its terminal does. The directive is fleet-wide there, the distance per ship.\n"
 			   "\n"
 			   "[general]\n"
-			   "version = 8\n"
+			   "version = 9\n"
 			   "\n"
 			   "[status]\n"
 			   "; Wert (Actor Value) der Schilde eines Schiffs / the ship's shield value\n"
@@ -212,7 +213,11 @@ namespace Fleet
 			   " | cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.ApplyFleeCombat\"\n"
 			   "; falls das einzelne Schiff nicht ankommt: Fleet Commanders MoveFleet (versetzt alle Begleitschiffe)\n"
 			   ";   if the one ship does not arrive: Fleet Commander's MoveFleet (moves every escort)\n"
-			   "summon_all = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.MoveFleet\" 1\n";
+			   "summon_all = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.MoveFleet\" 1\n"
+			   "; nach der Ankunft: Antrieb und KI des Schiffs ein, Crew und Pilot an Bord (Fleet Commanders Schritte)\n"
+			   ";   after arrival: the ship's engines and AI on, crew and pilot aboard (Fleet Commander's steps)\n"
+			   "settle = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.MoveAllCrewToShip\" {id}"
+			   " | cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.RefreshShipFollowerAI\" {id}\n";
 	}
 
 	void Config::Parse(const std::string& a_text)

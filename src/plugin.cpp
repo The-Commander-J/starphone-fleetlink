@@ -222,6 +222,7 @@ namespace
 	std::uint32_t                          g_home = 0;     // the player's home ship (the last one they were in)
 	std::map<std::uint32_t, std::string>   g_escorts;      // ships seen flying with the player (id -> name)
 	std::set<std::uint32_t>                g_hostile;      // ships seen attacking the player or an escort
+	std::set<std::uint32_t>                g_ownShips;     // the player's ships other than the home ship (for the escort log)
 	std::vector<std::uint32_t>             g_actorIds;     // every actor reference (from one pass over all forms)
 	std::vector<std::uint32_t>             g_crewRefs;     // references with a crew list (ships, outposts)
 	std::chrono::steady_clock::time_point  g_scanned{};
@@ -489,6 +490,35 @@ namespace
 				}
 				c.hasPilot = pilot != nullptr;
 				if (pilot) c.pilot = RefName(pilot);
+				if (r != ship && has3d && g_ownShips.count(rid)) {
+					// an escort of the player's around: where it is, whether it moves, who flies it (every 5 s, 3 min)
+					struct Seen { float p[3]{}; std::chrono::steady_clock::time_point at{}, last{}; int lines = 0; };
+					static std::map<std::uint32_t, Seen> seenShips;
+					const auto now = std::chrono::steady_clock::now();
+					auto [it, fresh] = seenShips.try_emplace(rid);
+					Seen& e = it->second;
+					if (fresh || now - e.last > std::chrono::seconds(30)) {
+						// (back) around: log from now on, the first line at once
+						e.lines = 0;
+						e.at = now - std::chrono::seconds(5);
+						std::copy(p3, p3 + 3, e.p);
+					}
+					e.last = now;
+					if (now - e.at >= std::chrono::seconds(5) && e.lines < 36) {
+						const float mx = p3[0] - e.p[0], my = p3[1] - e.p[1], mz = p3[2] - e.p[2];
+						const float secs = std::chrono::duration<float>(now - e.at).count();
+						std::uint32_t target = 0;
+						if (brain && brain->currentProcess)
+							if (const auto t = brain->currentProcess->target.get()) target = t->GetFormID();
+						REX::INFO("escort {:08X} '{}': {:.0f} m from us, moved {:.0f} m in {:.0f} s, pilot {:08X} {}, {} crew aboard, combat {} target {:08X}{}",
+							rid, c.name, dist, std::sqrt(mx * mx + my * my + mz * mz), e.lines ? secs : 0.0f, pilot ? pilot->GetFormID() : 0,
+							pilot ? RefName(pilot) : std::string("(none)"), CrewHandles(r).size(), brain ? int(brain->IsInCombat()) : -1, target,
+							AsActor(r) ? " (actor)" : "");
+						++e.lines;
+						e.at = now;
+						std::copy(p3, p3 + 3, e.p);
+					}
+				}
 				if (r == ship) c.side = Fleet::Side::kPlayer, c.x = c.y = c.z = 0;
 				else if (IsCrew(pilot)) {
 					c.side = Fleet::Side::kFleet;
@@ -665,6 +695,9 @@ namespace
 		g_crewIds.clear();
 		for (const auto& [id, a] : crew) g_crewIds.insert(id);
 
+		g_ownShips.clear();
+		for (const auto id : shipIds)
+			if (id != g_home) g_ownShips.insert(id);
 		auto*        crewAv = ValueInfo("SpaceshipCrewRating");
 		auto*        fleeCombat = RE::TESForm::LookupByEditorID<RE::TESGlobal>("FC_GLOB_FleeCombat");
 		auto* avs = RE::ActorValue::GetSingleton();

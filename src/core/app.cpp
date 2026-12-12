@@ -1379,6 +1379,16 @@ namespace Fleet
 				}
 				return 0;
 			}
+			if (ev.target == "settle") {
+				const uint32_t id = m_settle;
+				m_settle = 0;
+				if (const ShipInfo* sh = Ship(id); sh && sh->distance >= 0 && m_space.inSpace) {
+					Config::Args a;
+					a.id = id;
+					if (Run(Cmd::kSettle, a)) m_host.Log("settle: " + sh->name + " arrived; crew aboard, engines and AI on");
+				}
+				return 0;
+			}
 			if (ev.target == "summon_all") {
 				const uint32_t id = m_summon;
 				m_summon = 0;
@@ -1550,7 +1560,14 @@ namespace Fleet
 				case Cmd::kAssign: done = done || (m && m->ship == b.ship); break;
 				case Cmd::kUnassign: done = done || !m || m->ship != b.ship; break;
 				case Cmd::kPilot: done = done || (sh && sh->pilot == b.crew); break;
-				case Cmd::kSummon: done = done || (sh && sh->distance >= 0); break;
+				case Cmd::kSummon:
+					if (sh && sh->distance >= 0 && m_config.Has(Cmd::kSettle)) {
+						// arrived: Fleet Commander's steps once more, now that the ship is loaded around the player
+						m_settle = b.ship;
+						m_host.SetTimer("settle", 1500, false);
+					}
+					done = done || (sh && sh->distance >= 0);
+					break;
 				default:  // into / out of the fleet: once Fleet Commander's count was checked and the regulars are back
 					done = done || (b.age > 20 && m_check.ship != b.ship && m_restore != b.ship);
 				}
