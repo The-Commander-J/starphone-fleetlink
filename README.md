@@ -57,7 +57,8 @@ Fleet Commander (aus seinen Skripten in `fleet commander - main.ba2`):
 | `fire` | `cqf … "FC_Script_FleetManager.FireCrewMember" {id}` | |
 | `fleet_add` | `cqf … "FC_Script_FleetManager.AddShipToActiveFleet" {id}` | Nimmt die bisherige Crew vom Schiff; höchstens so viele Schiffe, wie der Rang in Raumschiffkommando erlaubt |
 | `fleet_remove` | `cqf … "FC_Script_FleetManager.RemoveShipFromActiveFleet" {id}` | Zieht die ganze Crew des Schiffs ab |
-| `summon` | `cqf … "FC_Script_FleetManager.MoveFleet" 1` | Holt Begleitschiffe mit Pilot per GRV-Sprung zu dir; Fleet Link ruft es, wenn ein Begleitschiff einen Piloten bekommt und nicht in der Nähe ist |
+| `summon` | `{id}.cf "ObjectReference.MoveNear" {target} 2 1 2 \| {id}.cf "SpaceshipReference.EnableWithGravJump" \| cqf … RefreshShipFollowerAI {id} \| cqf … MoveAllCrewToShip {id} \| cqf … ApplyFleeCombat` | Holt ein einzelnes Begleitschiff per GRV-Sprung zu dir (wie Fleet Commanders MoveFleet, nur für dieses Schiff); Fleet Link ruft es, wenn ein Begleitschiff einen Piloten bekommt und nicht in der Nähe ist |
+| `summon_all` | `cqf … "FC_Script_FleetManager.MoveFleet" 1` | Ersatz, falls das einzelne Schiff nach 5 s nicht da ist: versetzt alle Begleitschiffe |
 
 Stammcrew: Verlässt ein Schiff über das Handy die Flotte, merkt sich Fleet Link pro Charakter Pilot und Crew. Kommt es
 über das Handy zurück, setzt Fleet Link sie nach 2,5 Sekunden wieder ein (wer inzwischen auf einem anderen Schiff,

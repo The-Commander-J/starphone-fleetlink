@@ -1368,8 +1368,27 @@ namespace Fleet
 				if (sh && sh->fleet && sh->distance < 0 && m_space.inSpace && m_config.Has(Cmd::kSummon)) {
 					Config::Args a;
 					a.id = id;
-					if (Run(Cmd::kSummon, a)) {
+					for (const auto& h : m_ships)
+						if (h.home) a.target = h.id;
+					if (a.target && Run(Cmd::kSummon, a)) {
 						m_host.Log("summon: " + sh->name);
+						AddBusy(Cmd::kSummon, 0, id);
+						m_summon = id;
+						m_host.SetTimer("summon_all", 5000, false);  // not around by then: the whole fleet
+					}
+				}
+				return 0;
+			}
+			if (ev.target == "summon_all") {
+				const uint32_t id = m_summon;
+				m_summon = 0;
+				Refresh(true);
+				const ShipInfo* sh = Ship(id);
+				if (sh && sh->fleet && sh->distance < 0 && m_space.inSpace && m_config.Has(Cmd::kSummonAll)) {
+					Config::Args a;
+					a.id = id;
+					if (Run(Cmd::kSummonAll, a)) {
+						m_host.Log("summon: " + sh->name + " did not arrive alone; moving the whole fleet");
 						AddBusy(Cmd::kSummon, 0, id);
 					}
 				}

@@ -128,6 +128,7 @@ namespace Fleet
 		case Cmd::kFleetAdd: return "fleet_add";
 		case Cmd::kFleetRemove: return "fleet_remove";
 		case Cmd::kSummon: return "summon";
+		case Cmd::kSummonAll: return "summon_all";
 		default: return "";
 		}
 	}
@@ -174,7 +175,7 @@ namespace Fleet
 			   ";   FC_QUST_Manager, as its terminal does. The directive is fleet-wide there, the distance per ship.\n"
 			   "\n"
 			   "[general]\n"
-			   "version = 7\n"
+			   "version = 8\n"
 			   "\n"
 			   "[status]\n"
 			   "; Wert (Actor Value) der Schilde eines Schiffs / the ship's shield value\n"
@@ -202,9 +203,16 @@ namespace Fleet
 			   ";   ship into / out of the active fleet (Fleet Commander takes the crew off the ship)\n"
 			   "fleet_add = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.AddShipToActiveFleet\" {id}\n"
 			   "fleet_remove = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.RemoveShipFromActiveFleet\" {id}\n"
-			   "; Begleitschiffe mit Pilot per GRV-Sprung zu dir holen (sonst kommen sie erst beim naechsten Sprung)\n"
-			   ";   bring escorts with a pilot to you by grav jump (otherwise they come with your next jump)\n"
-			   "summon = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.MoveFleet\" 1\n";
+			   "; ein Begleitschiff per GRV-Sprung zu dir holen (sonst kommt es erst beim naechsten Sprung), wie Fleet\n"
+			   ";   Commanders MoveFleet es fuer jedes Schiff macht, aber nur fuer dieses ({target} = dein Heimatschiff)\n"
+			   ";   bring one escort to you by grav jump, as Fleet Commander's MoveFleet does for each ship, but only this one\n"
+			   "summon = {id}.cf \"ObjectReference.MoveNear\" {target} 2 1 2 | {id}.cf \"SpaceshipReference.EnableWithGravJump\""
+			   " | cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.RefreshShipFollowerAI\" {id}"
+			   " | cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.MoveAllCrewToShip\" {id}"
+			   " | cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.ApplyFleeCombat\"\n"
+			   "; falls das einzelne Schiff nicht ankommt: Fleet Commanders MoveFleet (versetzt alle Begleitschiffe)\n"
+			   ";   if the one ship does not arrive: Fleet Commander's MoveFleet (moves every escort)\n"
+			   "summon_all = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.MoveFleet\" 1\n";
 	}
 
 	void Config::Parse(const std::string& a_text)
