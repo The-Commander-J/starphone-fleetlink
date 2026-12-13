@@ -319,7 +319,7 @@ namespace Fleet
 		for (auto& c : m_space.contacts) {
 			if (c.side == Side::kNeutral && c.kind == Kind::kShip && m_hostile.count(c.id)) c.side = Side::kEnemy;
 			if (c.side == Side::kEnemy) m_space.combat = true;
-			if (c.side == Side::kFleet && !c.target)
+			if (c.side == Side::kFleet)  // the order counts until its target is gone
 				if (const auto it = m_orders.find(c.id); it != m_orders.end()) c.target = it->second;
 		}
 	}

@@ -374,7 +374,9 @@ namespace
 		CHECK(app.CurrentView() == App::View::kHome);
 		Key(app, kUp);
 
-		// now the hauler can be attacked: a red menu
+		// now the hauler can be attacked: a red menu (the game names no targets for the escorts here, as in space)
+		for (auto& k : h.space.contacts)
+			if (k.id == 0x200 || k.id == 0x201) k.target = 0;
 		Key(app, kEnter);
 		Select(app, 0x400);
 		Key(app, kEnter);
@@ -385,7 +387,7 @@ namespace
 		// the game does not say: the hauler is an enemy now, and the escorts' arrows point at it
 		for (const auto& c : app.Space().contacts) {
 			if (c.id == 0x400) CHECK(c.side == Side::kEnemy);
-			if (c.side == Side::kFleet) CHECK(c.target == 0x400 || c.target != 0);
+			if (c.side == Side::kFleet) CHECK(c.target == 0x400);
 		}
 		Save(h, a_tag + "map_neutral_attacked");
 		Key(app, kBack);

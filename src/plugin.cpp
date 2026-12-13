@@ -37,6 +37,7 @@
 #include <deque>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -348,31 +349,51 @@ namespace
 			REX::INFO("combat script: no script type {}", a_type);
 			return nullptr;
 		}
-		const auto* data = static_cast<const std::uint8_t*>(type->data);
-		REX::INFO("combat script: type {} data {:X}", a_type, reinterpret_cast<std::uintptr_t>(data));
-		if (!data) return nullptr;
-		for (std::size_t off = 0; off < 0x8000; off += 8) {
-			std::uintptr_t q = 0;
-			auto           peek = [&]() { q = *reinterpret_cast<const std::uintptr_t*>(data + off); };
-			if (!Quiet(peek)) break;  // past what can be read
-			if (q < 0x10000 || q > 0x7FFFFFFFFFFF || (q & 7)) continue;
+		// where the type keeps its functions is not known for this game version: the type's own block, and every block
+		// it points to (two levels), searched for a function object that names itself
+		const auto* self = reinterpret_cast<const std::uint8_t*>(type.get());
+		{
+			std::string dump;
+			for (std::size_t off = 0; off < 0x80; off += 8) {
+				std::uintptr_t q = 0;
+				auto           peek = [&]() { q = *reinterpret_cast<const std::uintptr_t*>(self + off); };
+				Quiet(peek);
+				dump += std::format(" {:X}", q);
+			}
+			REX::INFO("combat script: type {} at {:X}:{}", a_type, reinterpret_cast<std::uintptr_t>(self), dump);
+		}
+		auto isFunction = [&](std::uintptr_t q) -> bool {
+			if (q < 0x10000 || q > 0x7FFFFFFFFFFF || (q & 7)) return false;
 			bool hit = false;
 			auto check = [&]() {
 				if (!InGame(*reinterpret_cast<const std::uintptr_t*>(q))) return;
-				const auto* name = reinterpret_cast<const RE::BSFixedString*>(q + 0x10);
-				const auto* cls = reinterpret_cast<const RE::BSFixedString*>(q + 0x18);
-				const char* n = name->c_str();
-				const char* c = cls->c_str();
+				const char* n = reinterpret_cast<const RE::BSFixedString*>(q + 0x10)->c_str();
+				const char* c = reinterpret_cast<const RE::BSFixedString*>(q + 0x18)->c_str();
 				hit = n && c && _stricmp(n, a_name) == 0 && _stricmp(c, a_type) == 0;
 			};
-			// quiet: most candidates are no functions
-			if (!Quiet(check)) continue;
-			if (hit) {
-				auto* f = reinterpret_cast<RE::BSScript::NF_util::NativeFunctionBase*>(q);
-				REX::INFO("combat script: {}.{} found at +{:X} ({:X}), native {}", a_type, a_name, off, q, f->GetIsNative() ? 1 : 0);
-				return f->GetIsNative() ? f : nullptr;
+			return Quiet(check) && hit;
+		};
+		std::set<std::uintptr_t> seen;
+		std::size_t              budget = 400000;  // words looked at, at most (once per game start)
+		std::function<RE::BSScript::NF_util::NativeFunctionBase*(const std::uint8_t*, std::size_t, int)> search;
+		search = [&](const std::uint8_t* a_block, std::size_t a_size, int a_depth) -> RE::BSScript::NF_util::NativeFunctionBase* {
+			if (!seen.insert(reinterpret_cast<std::uintptr_t>(a_block)).second) return nullptr;
+			for (std::size_t off = 0; off < a_size && budget; off += 8, --budget) {
+				std::uintptr_t q = 0;
+				auto           peek = [&]() { q = *reinterpret_cast<const std::uintptr_t*>(a_block + off); };
+				if (!Quiet(peek)) break;  // past what can be read
+				if (isFunction(q)) {
+					auto* f = reinterpret_cast<RE::BSScript::NF_util::NativeFunctionBase*>(q);
+					REX::INFO("combat script: {}.{} found at depth {} +{:X} ({:X}), native {}", a_type, a_name, a_depth, off, q, f->GetIsNative() ? 1 : 0);
+					return f->GetIsNative() ? f : nullptr;
+				}
+				if (a_depth < 2 && q >= 0x10000 && q <= 0x7FFFFFFFFFFF && !(q & 7) && !InGame(q))
+					if (auto* f = search(reinterpret_cast<const std::uint8_t*>(q), a_depth == 0 ? 0x2000 : 0x400, a_depth + 1)) return f;
 			}
-		}
+			return nullptr;
+		};
+		if (auto* f = search(self, 0x100, 0)) return f;
+		REX::INFO("combat script: searched {} blocks", seen.size());
 		REX::INFO("combat script: {}.{} not found", a_type, a_name);
 		return nullptr;
 	}
