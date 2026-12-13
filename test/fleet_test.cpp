@@ -260,7 +260,7 @@ namespace
 		Config::Args a;
 		a.id = 0x200, a.target = 0x301;
 		const auto lines = c.Lines(Cmd::kAttack, a);
-		CHECK(lines.size() == 2 && lines[0] == "00000200.cf \"SpaceshipReference.StartCombat\" 00000301 1" && lines[1] == "00000301.cf \"SpaceshipReference.StartCombat\" 00000200 0");
+		CHECK(lines.size() == 2 && lines[0] == "00000200.cf \"SpaceshipReference.SetAlert\" 1" && lines[1] == "00000200.cf \"SpaceshipReference.StartCombat\" 00000301 1");
 		// Fleet Commander: the distance as its step, the directive for the whole fleet, crew through its quest
 		CHECK(DistanceStep(1000) == 5 && DistanceStep(2500) == 10 && DistanceStep(100) == 0 && DistanceStep(500) == 2);
 		a.step = 5;
@@ -320,7 +320,7 @@ namespace
 		Key(app, kEnter);  // whole fleet
 		CHECK(!app.MenuOpen());
 		CHECK(h.console.size() == 4);  // two escorts, two lines each
-		CHECK(!h.console.empty() && h.console[0].find("StartCombat\" 00000303") != std::string::npos);
+		CHECK(!h.console.empty() && h.console[1].find("StartCombat\" 00000303") != std::string::npos);
 
 		// one ship
 		Key(app, kEnter);
@@ -487,7 +487,7 @@ namespace
 		FakeHost h;
 		const auto dir = g_scratch / "configured";
 		std::filesystem::create_directories(dir);
-		WriteFile(dir / kIniName, "[general]\nversion=11\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
+		WriteFile(dir / kIniName, "[general]\nversion=12\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
 		h.dir = Utf8(dir);
 		Scene(h);
 		App app(h);

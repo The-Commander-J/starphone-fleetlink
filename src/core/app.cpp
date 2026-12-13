@@ -327,7 +327,34 @@ namespace Fleet
 			if (c.side == Side::kNeutral && c.kind == Kind::kShip && m_hostile.count(c.id)) c.side = Side::kEnemy;
 			if (c.side == Side::kEnemy) m_space.combat = true;
 			if (c.side == Side::kFleet)  // the order counts until its target is gone
-				if (const auto it = m_orders.find(c.id); it != m_orders.end()) c.target = it->second;
+				if (const auto it = m_orders.find(c.id); it != m_orders.end()) {
+					m_gameTarget[c.id] = c.target;
+					c.target = it->second;
+				}
+		}
+	}
+
+	// an escort that does not take up its order (its follow package wins, or the target is far away): the attack lines
+	// again every few seconds until the game names the ordered ship as its target (at most ten times per order)
+	void App::Engage()
+	{
+		if (!m_space.inSpace || !m_config.Has(Cmd::kAttack)) return;
+		for (const auto& [escort, target] : m_orders) {
+			const auto gt = m_gameTarget.find(escort);
+			if (gt == m_gameTarget.end()) continue;
+			int& n = m_engage[escort];
+			if (gt->second == target) {
+				if (n >= 0) m_host.Log("attack: " + Hex8(escort) + " engages " + Hex8(target));
+				n = -1;  // engaged: leave it to the game
+				continue;
+			}
+			if (n < 0 || n >= 10) continue;
+			++n;
+			Config::Args a;
+			a.id = escort, a.target = target;
+			m_host.Log("attack: " + Hex8(escort) + " targets " + Hex8(gt->second) + ", not " + Hex8(target) + "; order again (" +
+					   std::to_string(n) + ")");
+			RunLines(m_config.Lines(Cmd::kAttack, a));
 		}
 	}
 
@@ -641,6 +668,7 @@ namespace Fleet
 				ok = RunLines(m_config.Lines(Cmd::kAttack, a)) && ok;
 				if (!ok) return;
 				m_orders[e->id] = a_item.other;
+				m_engage[e->id] = 0;
 			}
 			m_hostile.insert(a_item.other);
 			MarkCombat();
@@ -654,6 +682,7 @@ namespace Fleet
 			a.id = a_item.id, a.target = a_item.other;
 			if (!Run(Cmd::kAttack, a)) return;
 			m_orders[a_item.id] = a_item.other;
+			m_engage[a_item.id] = 0;
 			m_hostile.insert(a_item.other);
 			MarkCombat();
 			m_host.Log("attack order: " + Hex8(a_item.id) + " on " + Hex8(a_item.other));
@@ -1511,6 +1540,7 @@ namespace Fleet
 			if (ev.target == "tick") {
 				// ships and crew every few seconds (the crew lists take a moment), the map every tick
 				Refresh(++m_ticks % 5 == 0);
+				if (m_ticks % 3 == 0) Engage();
 				Redraw();
 			} else if (ev.target == "anim" && m_view == View::kRadar) {
 				++m_anim;
@@ -1715,6 +1745,8 @@ namespace Fleet
 		m_distance.clear();
 		m_directive.clear();
 		m_orders.clear();
+		m_gameTarget.clear();
+		m_engage.clear();
 		m_hostile.clear();
 		m_menu.open = false;
 		m_skills = false;
@@ -1956,6 +1988,7 @@ namespace Fleet
 			r.spin = SpinFor(0, sh->id);
 			r.home = sh->home;
 			r.dashed = !sh->fleet;
+			r.piloted = !sh->home && sh->pilot;
 			r.bar = sh->home ? Ink::kGreen : Ink::kGreenLine;
 			const CrewMember* pilot = Member(sh->pilot);
 			std::string       sub = "Crew " + crewCount(*sh);

@@ -144,6 +144,7 @@ namespace Fleet
 		std::string name, sub, chip;
 		Rgb         chipColor{}, bar{};
 		bool        home = false, dashed = false;
+		bool        piloted = false;  // a pilot aboard: ready to fly, a solid blue frame instead of the dashed one
 		int         spin = -1;  // a command on its way: the spinner's step (-1: none)
 	};
 

@@ -816,7 +816,10 @@ namespace Fleet
 			const ShipRow& r = v.rows[std::size_t(i)];
 			const int      y = top + (i - off) * (rowH + gap);
 			const bool     sel = i == v.sel;
-			if (r.dashed) {
+			if (r.piloted) {
+				c.Fill(g.pad, y, listW, rowH, sel ? kSelBg : kPanelBg, 0.85f);
+				c.Frame(g.pad, y, listW, rowH, std::max(1, int(2 * s)), kBlue);
+			} else if (r.dashed) {
 				for (int x = g.pad; x < g.pad + listW; x += 8) c.Fill(x, y, 4, 1, kGrey), c.Fill(x, y + rowH - 1, 4, 1, kGrey);
 				for (int yy = y; yy < y + rowH; yy += 8) c.Fill(g.pad, yy, 1, 4, kGrey), c.Fill(g.pad + listW - 1, yy, 1, 4, kGrey);
 			} else c.Fill(g.pad, y, listW, rowH, sel ? kSelBg : kPanelBg, 0.85f);
@@ -827,7 +830,7 @@ namespace Fleet
 				right -= int(26 * s);
 			} else if (!r.chip.empty()) right -= Chip(c, right, y + int(15 * s), r.chip, r.chipColor, r.chipColor, 12.0f * s) + int(8 * s);
 			const int tx = g.pad + int(18 * s);
-			const int nw = c.Text(tx, y + int(7 * s), c.Fit(r.name, 18.0f * s, right - tx - int(60 * s)), 18.0f * s, r.dashed ? kDim : kInk);
+			const int nw = c.Text(tx, y + int(7 * s), c.Fit(r.name, 18.0f * s, right - tx - int(60 * s)), 18.0f * s, r.dashed && !r.piloted ? kDim : kInk);
 			if (r.home) {
 				const float hf = 9.5f * s;
 				const int   hw = c.TextWidth("HOME", hf) + int(8 * s);
