@@ -316,6 +316,13 @@ namespace Fleet
 		std::set<uint32_t> here;
 		for (const auto& c : m_space.contacts) here.insert(c.id);
 		std::erase_if(m_orders, [&](const auto& e) { return !here.count(e.second); });
+		// whoever the game says attacks the player or an escort is an enemy (and stays so while it is around)
+		std::set<uint32_t> ours;
+		for (const auto& c : m_space.contacts)
+			if (c.side == Side::kPlayer || c.side == Side::kFleet) ours.insert(c.id);
+		for (const auto& c : m_space.contacts)
+			if (c.kind == Kind::kShip && c.side == Side::kNeutral && c.target && ours.count(c.target) && m_hostile.insert(c.id).second)
+				m_host.Log("map: " + Hex8(c.id) + " " + c.name + " attacks " + Hex8(c.target) + ": enemy");
 		for (auto& c : m_space.contacts) {
 			if (c.side == Side::kNeutral && c.kind == Kind::kShip && m_hostile.count(c.id)) c.side = Side::kEnemy;
 			if (c.side == Side::kEnemy) m_space.combat = true;

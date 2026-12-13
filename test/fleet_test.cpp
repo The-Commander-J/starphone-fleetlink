@@ -390,6 +390,12 @@ namespace
 			if (c.side == Side::kFleet) CHECK(c.target == 0x400);
 		}
 		Save(h, a_tag + "map_neutral_attacked");
+		// the game names who fights whom: a neutral that attacks an escort turns red
+		Contact rambler = Ship(0x410, "Freestar Rambler", Side::kNeutral, 200, 300, 0, 1.0f, 1.0f, 0x201);
+		h.space.contacts.push_back(rambler);
+		Tick(app);
+		for (const auto& c : app.Space().contacts)
+			if (c.id == 0x410) CHECK(c.side == Side::kEnemy);
 		Key(app, kBack);
 
 		// the fleet
