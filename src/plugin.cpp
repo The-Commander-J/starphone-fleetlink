@@ -639,6 +639,18 @@ namespace
 				// the game's script function knows the ship's fight (the pilot's process target stays empty)
 				if (a_config.combatScript && r != ship)
 					if (const auto t = CombatTarget(r)) c.target = t;
+				{
+					// for the log: whenever a ship takes up another target (or drops it), at most 300 lines
+					static std::map<std::uint32_t, std::uint32_t> lastTarget;
+					static int                                    lines = 0;
+					auto [lt, added] = lastTarget.try_emplace(rid, 0u);
+					if (lt->second != c.target && lines < 300) {
+						++lines;
+						auto* tr = c.target ? RE::TESForm::LookupByID<RE::TESObjectREFR>(c.target) : nullptr;
+						REX::INFO("combat: {:08X} '{}' targets {:08X} '{}' (in combat {})", rid, c.name, c.target, tr ? RefName(tr) : std::string(), int(c.combat));
+					}
+					lt->second = c.target;
+				}
 				c.hasPilot = pilot != nullptr;
 				if (pilot) c.pilot = RefName(pilot);
 				if (r != ship && has3d && g_ownShips.count(rid)) {

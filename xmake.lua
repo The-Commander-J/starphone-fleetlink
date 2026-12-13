@@ -34,6 +34,16 @@ target("StarPhoneFleetLink")
         end
         sha = sha:gsub("%s+", ""):sub(1, 7)
         target:add("defines", "FLEETLINK_BUILD=\"" .. sha .. "\"")
+        -- the version: 0.1.<commits up to this one>, so every build counts up (0.1.40, 0.1.41, ...)
+        local base = os.getenv("FLEETLINK_SHA") or ""
+        if base == "" then base = "HEAD" end
+        local count = try { function () return os.iorun("git rev-list --count " .. base) end } or ""
+        count = count:gsub("%s+", "")
+        if count ~= "" then
+            local version = "0.1." .. count
+            target:set("version", version)
+            target:add("defines", "FLEETLINK_VERSION=\"" .. version .. "\"")
+        end
     end)
 
 -- FleetTest: drives the app through a fake phone and game and writes pictures of every view

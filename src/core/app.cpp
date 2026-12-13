@@ -275,6 +275,7 @@ namespace Fleet
 					}
 				if (added) SaveCharacter();
 			}
+			HoldCrew();
 			// what Fleet Commander has set wins over what Fleet Link remembers
 			for (auto& s : m_ships) {
 				if (s.home) continue;
@@ -342,6 +343,36 @@ namespace Fleet
 		Config::Args a;
 		a.target = a_target;
 		if (RunLines(m_config.Lines(Cmd::kProvoke, a))) m_host.Log("attack: " + Hex8(a_target) + " " + t->name + " is neutral; assault alarm");
+	}
+
+	// a ship out of the fleet or into it: Fleet Commander takes the crew off and Fleet Link puts it back a moment later.
+	// Meanwhile the lists show the regulars aboard, so neither the crew nor the ship's tile jumps about
+	void App::HoldCrew()
+	{
+		std::erase_if(m_hold, [&](const auto& e) {
+			const auto r = m_regulars.find(e.first);
+			if (r == m_regulars.end() || m_ticks > e.second) return true;
+			// back aboard in the game: nothing to hold
+			bool all = true;
+			for (const auto& m : m_crew)
+				if (!m.dead && (m.id == r->second.pilot || std::find(r->second.crew.begin(), r->second.crew.end(), m.id) != r->second.crew.end()))
+					all = all && m.ship == e.first;
+			return all && m_restore != e.first;  // not before Fleet Commander had its turn and the crew went back
+		});
+		uint32_t home = 0;
+		for (const auto& s : m_ships)
+			if (s.home) home = s.id;
+		for (const auto& [ship, until] : m_hold) {
+			const Regulars& r = m_regulars[ship];
+			for (auto& m : m_crew) {
+				const bool regular = m.id == r.pilot || std::find(r.crew.begin(), r.crew.end(), m.id) != r.crew.end();
+				if (regular && !m.dead && (!m.ship || m.ship == home)) m.ship = ship;
+			}
+			for (auto& s : m_ships)
+				if (s.id == ship && !s.pilot && r.pilot)
+					for (const auto& m : m_crew)
+						if (m.id == r.pilot && m.ship == ship) s.pilot = r.pilot;
+		}
 	}
 
 	// an escort that does not take up its order (its follow package wins, or the target is far away): the attack lines
@@ -1588,6 +1619,7 @@ namespace Fleet
 						// Fleet Commander takes the crew off (UnassignAllCrewFromShip); the crew stays with the ship, so it goes back aboard
 						if (m_regulars.count(m_pending)) {
 							m_restore = m_pending;
+							m_hold[m_pending] = m_ticks + 15;
 							m_host.SetTimer("restore", 2500, false);
 						}
 						m_member[m_pending] = 0;
@@ -1616,6 +1648,7 @@ namespace Fleet
 						// Fleet Commander takes the crew off first (its script runs on its own), then the regulars go back
 						if (m_regulars.count(m_pending)) {
 							m_restore = m_pending;
+							m_hold[m_pending] = m_ticks + 15;
 							m_host.SetTimer("restore", 2500, false);
 						}
 						Refresh(true);
@@ -1767,6 +1800,7 @@ namespace Fleet
 		m_distance.clear();
 		m_directive.clear();
 		m_orders.clear();
+		m_hold.clear();
 		m_gameTarget.clear();
 		m_engage.clear();
 		m_hostile.clear();

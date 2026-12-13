@@ -19,7 +19,10 @@
 namespace Fleet
 {
 	inline constexpr const char* kAppId = "commanderj.fleetlink";
-	inline constexpr const char* kVersion = "0.1.0";
+#ifndef FLEETLINK_VERSION
+#	define FLEETLINK_VERSION "0.1.0"
+#endif
+	inline constexpr const char* kVersion = FLEETLINK_VERSION;  // 0.1.<commits>, from the build
 	inline constexpr const char* kIniName = "StarPhoneFleetLink.ini";
 
 	// the phone's event numbers and keys (StarPhoneAPI.h); the phone passes only these six keys to an app
@@ -220,12 +223,14 @@ namespace Fleet
 			std::vector<uint32_t> crew;
 		};
 		std::map<uint32_t, Regulars> m_regulars;  // ship -> its regular crew, kept when it leaves the fleet
+		std::map<uint32_t, int>      m_hold;      // ship -> tick until which its regulars show aboard (Fleet Commander takes them off and back)
 		std::map<uint32_t, uint32_t> m_orders;   // escort -> the ship it was ordered to attack (the game does not tell)
 		std::map<uint32_t, uint32_t> m_gameTarget;  // escort -> the target the game gives it (before the order wins)
 		std::map<uint32_t, int>      m_engage;      // escort -> attack lines sent again while it ignores its order
 		std::set<uint32_t>           m_hostile;  // ships attacked by order or seen taking damage: red on the map
 		void                         MarkCombat();
 		void                         Engage();
+		void                         HoldCrew();
 		void                         Provoke(uint32_t a_target);
 		uint32_t                     m_restore = 0;  // the ship whose regular crew goes back aboard next
 		// after adding or removing: whether Fleet Commander's count of active ships changed (it refuses beyond its limit)

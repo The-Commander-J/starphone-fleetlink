@@ -16,6 +16,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0  # all commits: the version counts them
 
       - name: setup xmake
         uses: xmake-io/github-action-setup-xmake@v1

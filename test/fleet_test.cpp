@@ -488,7 +488,7 @@ namespace
 		FakeHost h;
 		const auto dir = g_scratch / "configured";
 		std::filesystem::create_directories(dir);
-		WriteFile(dir / kIniName, "[general]\nversion=13\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
+		WriteFile(dir / kIniName, "[general]\nversion=14\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
 		h.dir = Utf8(dir);
 		Scene(h);
 		App app(h);
@@ -541,6 +541,17 @@ namespace
 		h.console.clear();
 		Dialog(app, "fleet_remove", 0);
 		CHECK(h.console.size() == 1 && h.console[0] == "cqf 01000806 \"FC_Script_FleetManager.RemoveShipFromActiveFleet\" 00000200");
+		// Fleet Commander takes Sarah off for a moment: the lists still show her aboard, the ship keeps its pilot
+		for (auto& m : h.crew)
+			if (m.id == 0x10) m.ship = 0;
+		app.OnEvent({ kTimer, "tick", 0, 0, "" });
+		for (int i = 0; i < 5; ++i) app.OnEvent({ kTimer, "tick", 0, 0, "" });
+		for (const auto& m : app.Crew())
+			if (m.id == 0x10) CHECK(m.ship == 0x200);
+		for (const auto& sh : app.Ships())
+			if (sh.id == 0x200) CHECK(sh.pilot == 0x10);
+		for (auto& m : h.crew)
+			if (m.id == 0x10) m.ship = 0x200;
 		CHECK(h.store[kCharacter]["fleet"].find("regulars") != std::string::npos);
 		// the crew stays with the ship: back aboard once Fleet Commander has taken it off
 		CHECK(h.timers.count("restore") && h.timers["restore"] == 2500);
