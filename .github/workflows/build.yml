@@ -11,6 +11,9 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # the branch's commit, not the merge: config and build see the same (its version counts its commits)
+      FLEETLINK_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: checkout
         uses: actions/checkout@v4
@@ -27,8 +30,6 @@ jobs:
         run: xmake config -y --mode=releasedbg --toolchain=msvc
 
       - name: build
-        env:
-          FLEETLINK_SHA: ${{ github.event.pull_request.head.sha || github.sha }}  # the branch's commit, not the merge
         run: xmake build -y -vD StarPhoneFleetLink
 
       - name: test
