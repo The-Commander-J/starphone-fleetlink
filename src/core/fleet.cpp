@@ -130,6 +130,7 @@ namespace Fleet
 		case Cmd::kSummon: return "summon";
 		case Cmd::kSummonAll: return "summon_all";
 		case Cmd::kSettle: return "settle";
+		case Cmd::kProvoke: return "provoke";
 		default: return "";
 		}
 	}
@@ -194,6 +195,12 @@ namespace Fleet
 			   ";   SetAlert macht es kampfbereit; nimmt es den Befehl nicht an, sendet Fleet Link die Zeile alle 3 s erneut\n"
 			   ";   SetAlert makes it ready to fight; if it ignores the order, Fleet Link sends the line again every 3 s\n"
 			   "attack = {id}.cf \"SpaceshipReference.SetAlert\" 1 | {id}.cf \"SpaceshipReference.StartCombat\" {target} 1\n"
+			   "; Vor dem Angriff auf ein neutrales Schiff (einmal je Befehl): ein Angriffsalarm wie bei einem Angriff des Spielers,\n"
+			   ";   sonst lehnt das Spiel den Kampf gegen ein nicht feindliches Schiff ab (Creation Kit: SendAssaultAlarm;\n"
+			   ";   wie ein eigener Angriff kann das ein Kopfgeld kosten). Leer lassen = nur feindliche Schiffe angreifen\n"
+			   "; before attacking a neutral ship (once per order): an assault alarm as if the player attacked, else the game\n"
+			   ";   refuses combat with a ship that is not hostile (may cost a bounty like an attack of your own); empty = off\n"
+			   "provoke = {target}.cf \"SpaceshipReference.SendAssaultAlarm\"\n"
 			   "; Inventar eines Crewmitglieds / a crew member's inventory\n"
 			   "inventory = {id}.openactorcontainer 1\n"
 			   "; Fleet Commander: Rueckzug per GRV-Sprung wie bei seiner Direktive (das Schiff kehrt beim naechsten Sprung zurueck)\n"

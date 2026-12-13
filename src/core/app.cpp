@@ -334,6 +334,16 @@ namespace Fleet
 		}
 	}
 
+	// the game refuses combat with a ship that is not hostile: an assault alarm first, as if the player had attacked it
+	void App::Provoke(uint32_t a_target)
+	{
+		const Contact* t = Find(a_target);
+		if (!t || t->side != Side::kNeutral || !m_config.Has(Cmd::kProvoke)) return;
+		Config::Args a;
+		a.target = a_target;
+		if (RunLines(m_config.Lines(Cmd::kProvoke, a))) m_host.Log("attack: " + Hex8(a_target) + " " + t->name + " is neutral; assault alarm");
+	}
+
 	// an escort that does not take up its order (its follow package wins, or the target is far away): the attack lines
 	// again every few seconds until the game names the ordered ship as its target (at most ten times per order)
 	void App::Engage()
@@ -661,6 +671,7 @@ namespace Fleet
 				NotSetUp(Cmd::kAttack);
 				return;
 			}
+			Provoke(a_item.other);
 			bool ok = true;
 			for (const auto* e : Escorts()) {
 				Config::Args a;
@@ -680,6 +691,7 @@ namespace Fleet
 		case Act::kAttack: {
 			Config::Args a;
 			a.id = a_item.id, a.target = a_item.other;
+			Provoke(a_item.other);
 			if (!Run(Cmd::kAttack, a)) return;
 			m_orders[a_item.id] = a_item.other;
 			m_engage[a_item.id] = 0;

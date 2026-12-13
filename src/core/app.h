@@ -226,6 +226,7 @@ namespace Fleet
 		std::set<uint32_t>           m_hostile;  // ships attacked by order or seen taking damage: red on the map
 		void                         MarkCombat();
 		void                         Engage();
+		void                         Provoke(uint32_t a_target);
 		uint32_t                     m_restore = 0;  // the ship whose regular crew goes back aboard next
 		// after adding or removing: whether Fleet Commander's count of active ships changed (it refuses beyond its limit)
 		struct FleetCheck
