@@ -897,7 +897,9 @@ namespace
 			if (Guard("ship", id, read)) {
 				// where: on its own, a ship whose place cannot be read still shows
 				auto where = [&]() { s.where = LocationName(ref); };
-				if (!Guard("ship where", id, where) && failed.insert(id).second) REX::ERROR("  (ship {:08X} '{}': step where)", id, s.name);
+				static std::set<std::uint32_t> noWhere;  // a fault once: not read again (the log stays quiet)
+				if (!noWhere.count(id) && !Guard("ship where", id, where) && noWhere.insert(id).second)
+					REX::ERROR("  (ship {:08X} '{}': step where; not read again)", id, s.name);
 				a_ships.push_back(std::move(s));
 			} else if (failed.insert(id).second) REX::ERROR("  (ship {:08X} '{}': step {})", id, s.name, step);
 		}

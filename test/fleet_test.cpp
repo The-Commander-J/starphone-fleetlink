@@ -542,6 +542,12 @@ namespace
 		Dialog(app, "fleet_remove", 0);
 		CHECK(h.console.size() == 1 && h.console[0] == "cqf 01000806 \"FC_Script_FleetManager.RemoveShipFromActiveFleet\" 00000200");
 		CHECK(h.store[kCharacter]["fleet"].find("regulars") != std::string::npos);
+		// the crew stays with the ship: back aboard once Fleet Commander has taken it off
+		CHECK(h.timers.count("restore") && h.timers["restore"] == 2500);
+		h.console.clear();
+		app.OnEvent({ kTimer, "restore", 0, 0, "" });
+		CHECK(!h.console.empty() && h.console.back() == "cqf 01000806 \"FC_Script_FleetManager.AssignPilot\" 00000010 00000200");
+		h.timers.erase("restore");
 		const ShipInfo* mantis = nullptr;
 		for (const auto& s : app.Ships())
 			if (s.id == 0x200) mantis = &s;

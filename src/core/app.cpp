@@ -891,8 +891,8 @@ namespace Fleet
 			m_pending = a_ship.id;
 			if (kind == 6)
 				m_host.Dialog("fleet_remove", T("Aus der Flotte entfernen?", "Remove from the fleet?"),
-					a_ship.name + T(" verlässt die aktive Flotte. Fleet Commander nimmt die Crew vom Schiff; Fleet Link merkt sie sich als Stammcrew.",
-									" leaves the active fleet. Fleet Commander takes the crew off the ship; Fleet Link keeps it as the regular crew."),
+					a_ship.name + T(" verlässt die aktive Flotte. Fleet Commander nimmt dabei die Crew vom Schiff; Fleet Link setzt sie danach wieder ein.",
+									" leaves the active fleet. Fleet Commander takes the crew off the ship; Fleet Link then puts it back aboard."),
 					T("Entfernen", "Remove"), T("Abbrechen", "Cancel"));
 			else {
 				const auto it = m_regulars.find(a_ship.id);
@@ -1504,7 +1504,7 @@ namespace Fleet
 					for (const auto& h : m_ships)
 						if (h.home) a.target = h.id;
 					if (a.target && Run(Cmd::kSummon, a)) {
-						m_host.Log("summon: " + sh->name);
+						m_host.Log("summon: " + sh->name + " (where '" + sh->where + "', pilot " + Hex8(sh->pilot) + ")");
 						AddBusy(Cmd::kSummon, 0, id);
 						m_summon = id;
 						m_host.SetTimer("summon_all", 5000, false);  // not around by then: the whole fleet
@@ -1585,6 +1585,11 @@ namespace Fleet
 							m_host.SetTimer("fleetcheck", 2000, false);
 						}
 						CaptureRegulars(m_pending);
+						// Fleet Commander takes the crew off (UnassignAllCrewFromShip); the crew stays with the ship, so it goes back aboard
+						if (m_regulars.count(m_pending)) {
+							m_restore = m_pending;
+							m_host.SetTimer("restore", 2500, false);
+						}
 						m_member[m_pending] = 0;
 						Stamp("member", m_pending);
 						SaveCharacter();
@@ -1705,7 +1710,12 @@ namespace Fleet
 				default:  // into / out of the fleet: once Fleet Commander's count was checked and the regulars are back
 					done = done || (b.age > 20 && m_check.ship != b.ship && m_restore != b.ship);
 				}
-				if (done && b.age > 100) m_host.Log("busy: no change seen for " + std::string(CmdKey(b.cmd)) + " " + Hex8(b.crew) + " " + Hex8(b.ship));
+				if (done && b.age > 100) {
+					m_host.Log("busy: no change seen for " + std::string(CmdKey(b.cmd)) + " " + Hex8(b.crew) + " " + Hex8(b.ship));
+					if (const ShipInfo* sh = Ship(b.ship); sh && b.cmd == Cmd::kSummon)
+						m_host.Log("  " + sh->name + ": where '" + sh->where + "', fleet " + std::to_string(sh->fleet) + ", distance " +
+								   std::to_string(sh->distance) + ", pilot " + Hex8(sh->pilot));
+				}
 				return done;
 			});
 		}
