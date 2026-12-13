@@ -299,6 +299,25 @@ namespace Fleet
 				s.distance = c.side == Side::kPlayer ? -1 : c.Distance();
 			}
 		}
+		// an escort that turns up again on its own (back after a retreat, with the next jump): Fleet Commander's steps,
+		// so it follows instead of standing still
+		{
+			std::set<uint32_t> now;
+			for (const auto& c : m_space.contacts)
+				if (c.side == Side::kFleet && c.kind == Kind::kShip) now.insert(c.id);
+			for (const auto id : now)
+				if (m_aroundKnown && !m_around.count(id) && !m_settle && m_space.inSpace && m_config.Has(Cmd::kSettle)) {
+					bool summoned = false;
+					for (const auto& b : m_busy)
+						if (b.cmd == Cmd::kSummon && b.ship == id) summoned = true;
+					if (summoned || m_summon == id) continue;
+					m_settle = id;
+					m_host.Log("escort " + Hex8(id) + " is around again: engines, AI and crew in a moment");
+					m_host.SetTimer("settle", 1500, false);
+				}
+			m_around = std::move(now);
+			m_aroundKnown = true;  // the first look only learns who is around
+		}
 		MarkCombat();
 		if (m_view == View::kRadar && !Find(m_mapSel)) {
 			m_mapSel = 0;
@@ -324,6 +343,18 @@ namespace Fleet
 		for (const auto& c : m_space.contacts)
 			if (c.kind == Kind::kShip && c.side == Side::kNeutral && c.target && ours.count(c.target) && m_hostile.insert(c.id).second)
 				m_host.Log("map: " + Hex8(c.id) + " " + c.name + " attacks " + Hex8(c.target) + ": enemy");
+		{
+			// for the log: a ship with a target that does not count as an attack on us (once per pair, at most 100 lines)
+			static std::set<std::pair<uint32_t, uint32_t>> seen;
+			for (const auto& c : m_space.contacts) {
+				if (!c.target || ours.count(c.target) || seen.size() >= 100 || !seen.insert({ c.id, c.target }).second) continue;
+				const Contact* t = nullptr;
+				for (const auto& o : m_space.contacts)
+					if (o.id == c.target) t = &o;
+				m_host.Log("map: " + Hex8(c.id) + " " + c.name + " (side " + std::to_string(int(c.side)) + ", kind " + std::to_string(int(c.kind)) + ") targets " +
+						   Hex8(c.target) + (t ? " " + t->name + " (side " + std::to_string(int(t->side)) + ")" : std::string(" (not on the map)")) + ": not ours");
+			}
+		}
 		for (auto& c : m_space.contacts) {
 			if (c.side == Side::kNeutral && c.kind == Kind::kShip && m_hostile.count(c.id)) c.side = Side::kEnemy;
 			if (c.side == Side::kEnemy) m_space.combat = true;
@@ -922,8 +953,8 @@ namespace Fleet
 			m_pending = a_ship.id;
 			if (kind == 6)
 				m_host.Dialog("fleet_remove", T("Aus der Flotte entfernen?", "Remove from the fleet?"),
-					a_ship.name + T(" verlässt die aktive Flotte. Fleet Commander nimmt dabei die Crew vom Schiff; Fleet Link setzt sie danach wieder ein.",
-									" leaves the active fleet. Fleet Commander takes the crew off the ship; Fleet Link then puts it back aboard."),
+					a_ship.name + T(" verlässt die aktive Flotte. Die Crew bleibt dem Schiff zugeteilt, wartet aber auf deinem Heimatschiff, bis es wieder in der Flotte ist (so macht es Fleet Commander).",
+									" leaves the active fleet. The crew stays assigned to it but waits on your home ship until it is back in the fleet (Fleet Commander's way)."),
 					T("Entfernen", "Remove"), T("Abbrechen", "Cancel"));
 			else {
 				const auto it = m_regulars.find(a_ship.id);
@@ -1800,6 +1831,8 @@ namespace Fleet
 		m_distance.clear();
 		m_directive.clear();
 		m_orders.clear();
+		m_around.clear();
+		m_aroundKnown = false;
 		m_hold.clear();
 		m_gameTarget.clear();
 		m_engage.clear();

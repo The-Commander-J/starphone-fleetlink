@@ -255,6 +255,8 @@ namespace Fleet
 		void              StepBusy();
 		int               SpinFor(uint32_t a_crew, uint32_t a_ship) const;  // -1: not busy
 		uint32_t          m_summon = 0;  // the ship to bring over once it has a pilot
+		std::set<uint32_t> m_around;     // escorts around at the last look: one that turns up again gets engines, AI and crew
+		bool              m_aroundKnown = false;
 		uint32_t          m_settle = 0;  // the ship that just arrived: engines, AI and crew next
 		void                         RestoreRegulars();
 		void                         CaptureRegulars(uint32_t a_ship);  // who is aboard now becomes its regular crew

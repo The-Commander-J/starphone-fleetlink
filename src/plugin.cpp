@@ -647,7 +647,7 @@ namespace
 					if (lt->second != c.target && lines < 300) {
 						++lines;
 						auto* tr = c.target ? RE::TESForm::LookupByID<RE::TESObjectREFR>(c.target) : nullptr;
-						REX::INFO("combat: {:08X} '{}' targets {:08X} '{}' (in combat {})", rid, c.name, c.target, tr ? RefName(tr) : std::string(), int(c.combat));
+						REX::INFO("combat: {:08X} '{}' targets {:08X} '{}' (in combat {})", rid, c.name, c.target, tr ? RefName(tr) : std::string(), c.combat ? 1 : 0);
 					}
 					lt->second = c.target;
 				}
