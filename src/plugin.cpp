@@ -742,7 +742,7 @@ namespace
 		const float d[3]{ -sum[0] / n, -sum[1] / n, -sum[2] / n };  // our own move
 		const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 		if (len < 15.0f) return;
-		const float col[3]{ a_rot[1], a_rot[4], a_rot[7] }, row[3]{ a_rot[3], a_rot[4], a_rot[5] };
+		const float col[3]{ a_rot[0], a_rot[3], a_rot[6] }, row[3]{ a_rot[0], a_rot[1], a_rot[2] };
 		const float dc = (d[0] * col[0] + d[1] * col[1] + d[2] * col[2]) / len, dr = (d[0] * row[0] + d[1] * row[1] + d[2] * row[2]) / len;
 		const float same = col[0] * row[0] + col[1] * row[1] + col[2] * row[2];
 		if (same > 0.9f) return;  // flying straight along an axis: both readings agree
@@ -853,17 +853,16 @@ namespace
 			c.id = rid;
 			c.name = RefName(r);
 			if (own3d) {
-				// into the frame of our ship: its 3D's axes (columns: right, forward, up)
-				// (or its rows: which one holds is learnt from how still things drift past, see CheckAxes)
-				if (rows) {
-					c.x = dx * rot[0] + dy * rot[1] + dz * rot[2];
-					c.y = dx * rot[3] + dy * rot[4] + dz * rot[5];
-					c.z = dx * rot[6] + dy * rot[7] + dz * rot[8];
-				} else {
-					c.x = dx * rot[0] + dy * rot[3] + dz * rot[6];
-					c.y = dx * rot[1] + dy * rot[4] + dz * rot[7];
-					c.z = dx * rot[2] + dy * rot[5] + dz * rot[8];
-				}
+				// into the frame of our ship: its 3D's axes. The nose runs along the first axis, the second points
+				// left, the third up (with the second taken as the nose, ships dead ahead were drawn at the right:
+				// 0.1.54-0.1.58, a screenshot of the cockpit and the map side by side). Columns or rows: see CheckAxes
+				const float* a = rot;
+				const float  f0 = rows ? a[0] : a[0], f1 = rows ? a[1] : a[3], f2 = rows ? a[2] : a[6];  // nose
+				const float  l0 = rows ? a[3] : a[1], l1 = rows ? a[4] : a[4], l2 = rows ? a[5] : a[7];  // left
+				const float  u0 = rows ? a[6] : a[2], u1 = rows ? a[7] : a[5], u2 = rows ? a[8] : a[8];  // up
+				c.y = dx * f0 + dy * f1 + dz * f2;
+				c.x = -(dx * l0 + dy * l1 + dz * l2);
+				c.z = dx * u0 + dy * u1 + dz * u2;
 			} else Fleet::ToShipFrame(dx, dy, dz, angle.x, angle.y, angle.z, c.x, c.y, c.z);
 			const auto* rbase = r->GetBaseObject().get();
 			const bool  shipRef = r->IsActor() || (rbase && rbase->GetFormType() == RE::FormType::kGBFM);  // ships: generic base forms
