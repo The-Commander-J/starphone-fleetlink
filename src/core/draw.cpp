@@ -438,15 +438,51 @@ namespace Fleet
 			};
 			if (p.hull > -2) bar(p.hullLabel, p.hull, p.hull >= 0 ? HullColor(p.hull) : kGrey, "");
 			if (p.shield > -2 || !p.shieldText.empty()) bar(p.shieldLabel, p.shield, kBlueLine, p.shieldText);
-			for (const auto& [title, lines] : p.sections) {
+			// the sections get the room above the facts and the fields; lists that do not fit end in "+N Angreifer"
+			const int secH = int(23 * s), lineH = int(22 * s);
+			int       bottom = y + h - int(12 * s) - int(6 * s);
+			if (!p.hint.empty()) bottom -= int(30 * s);
+			for (const Field& f : p.fields) bottom -= int(34 * s) + int(6 * s) + (f.button ? 0 : int(17 * s));
+			bottom -= int(p.facts.size()) * int(24 * s);
+			std::vector<std::size_t> shown;
+			for (const auto& sec : p.sections) shown.push_back(sec.second.size());
+			auto cut = [&](std::size_t i) { return i < p.more.size() && !p.more[i].empty(); };
+			auto need = [&] {
+				int t = 0;
+				for (std::size_t i = 0; i < shown.size(); ++i)
+					t += secH + int(shown[i] + (shown[i] < p.sections[i].second.size() ? 1 : 0)) * lineH;
+				return t;
+			};
+			while (cy + need() > bottom) {
+				std::size_t best = shown.size();
+				for (std::size_t i = 0; i < shown.size(); ++i)
+					if (cut(i) && shown[i] > 1 && (best == shown.size() || shown[i] > shown[best])) best = i;
+				if (best == shown.size()) break;
+				--shown[best];
+			}
+			for (std::size_t si = 0; si < p.sections.size(); ++si) {
+				const auto& [title, lines] = p.sections[si];
 				cy += int(4 * s);
 				c.Text(ix, cy, title, 11.5f * s, kDim);
+				if (lines.size() > 1 && cut(si)) {
+					const std::string n = std::to_string(lines.size());
+					c.Text(ix + iw - c.TextWidth(n, 11.5f * s), cy, n, 11.5f * s, kDim);
+				}
 				cy += int(19 * s);
-				for (const auto& l : lines) {
+				for (std::size_t li = 0; li < shown[si]; ++li) {
+					const Line& l = lines[li];
 					const int rw = l.right.empty() ? 0 : c.TextWidth(l.right, 14.5f * s);
 					c.Text(ix, cy, c.Fit(l.text, 15.5f * s, iw - rw - int(8 * s)), 15.5f * s, l.color);
 					if (rw) c.Text(ix + iw - rw, cy + int(1 * s), l.right, 14.5f * s, kDim);
-					cy += int(22 * s);
+					cy += lineH;
+				}
+				if (shown[si] < lines.size()) {
+					const std::string t = "+" + std::to_string(lines.size() - shown[si]) + " " + p.more[si];
+					const Rgb col = lines[shown[si]].color;
+					const int tw = c.TextWidth(t, 13.5f * s);
+					for (int xx = ix; xx < ix + tw + int(12 * s); xx += 6) c.Fill(xx, cy - int(2 * s), 3, 1, col), c.Fill(xx, cy + int(17 * s), 3, 1, col);
+					c.Text(ix + int(6 * s), cy, t, 13.5f * s, col);
+					cy += lineH;
 				}
 			}
 			for (std::size_t fi = 0; fi < p.facts.size(); ++fi) {

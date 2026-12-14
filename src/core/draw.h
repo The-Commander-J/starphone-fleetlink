@@ -112,6 +112,7 @@ namespace Fleet
 		int                                                     spin = -1;           // a command on its way (-1: none)
 		std::string                                             busyText;            // shown with the spinner
 		std::vector<std::pair<std::string, std::vector<Line>>> sections;    // ANGEGRIFFEN VON, ZIEL, INHALT
+		std::vector<std::string>                                more;        // per section: the noun for the lines that do not fit ("Angreifer": "+5 Angreifer"); empty: never cut
 		std::vector<std::pair<std::string, std::string>>        facts;       // label, value (Gewicht, Wert)
 		std::vector<std::pair<std::string, Rgb>>                chips;       // after the last fact: the roles on board (crew board)
 		std::vector<Field>                                      fields;

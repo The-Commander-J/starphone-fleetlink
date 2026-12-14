@@ -401,6 +401,20 @@ namespace
 		Tick(app);
 		for (const auto& c : app.Space().contacts)
 			if (c.id == 0x410 || c.id == 0x411) CHECK(c.side == Side::kEnemy);
+		// a swarm on one escort: the panel lists as many as fit, the nearest first, the rest as "+N Angreifer"
+		for (uint32_t i = 0; i < 9; ++i) {
+			const std::string n = "Swarm Fighter " + std::to_string(i + 1);
+			static std::vector<std::string> names;
+			names.push_back(n);
+			h.space.contacts.push_back(Ship(0x600 + i, names.back().c_str(), Side::kEnemy, -600.f + 90.f * float(i), 700.f - 60.f * float(i), 0, 1.0f, 1.0f, 0x200));
+		}
+		Tick(app);
+		Select(app, 0x200);
+		CHECK(app.MapSelection() == 0x200);
+		Save(h, a_tag + "map_swarm");
+		for (uint32_t i = 0; i < 9; ++i)
+			std::erase_if(h.space.contacts, [i](const Contact& c) { return c.id == 0x600 + i; });
+		Tick(app);
 		Key(app, kBack);
 
 		// the fleet

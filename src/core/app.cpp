@@ -2005,10 +2005,13 @@ namespace Fleet
 				if (c->shield >= 0 && c->shield < 0.02f) p.shieldText = T("ausgefallen", "down");
 			}
 			// who attacks it, and whom it attacks
-			std::vector<Line> by;
+			std::vector<const Contact*> att;
 			for (const auto& o : m_space.contacts)
-				if (o.target == c->id && o.id != c->id) by.push_back({ o.name, Meters(o.Distance(), de), SideColor(o) });
-			if (!by.empty()) p.sections.push_back({ T("ANGEGRIFFEN VON", "ATTACKED BY"), by });
+				if (o.target == c->id && o.id != c->id) att.push_back(&o);
+			std::stable_sort(att.begin(), att.end(), [](const Contact* a, const Contact* b) { return a->Distance() < b->Distance(); });  // the nearest first
+			std::vector<Line> by;
+			for (const Contact* o : att) by.push_back({ o->name, Meters(o->Distance(), de), SideColor(*o) });
+			if (!by.empty()) p.sections.push_back({ T("ANGEGRIFFEN VON", "ATTACKED BY"), by }), p.more.resize(p.sections.size()), p.more.back() = T("Angreifer", "attackers");
 			if (const Contact* t = Find(c->target)) p.sections.push_back(
 					{ T("ZIEL", "TARGET"), { Line{ t->name, t->side == Side::kPlayer ? T("du", "you") : Meters(t->Distance(), de), SideColor(*t) } } });
 			if (c->kind == Kind::kCargo) {
