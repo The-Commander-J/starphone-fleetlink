@@ -256,7 +256,7 @@ namespace
 
 		// the ini
 		Config c = Config::Defaults();
-		for (int k = 0; k < int(Cmd::kCount); ++k) CHECK(c.Has(Cmd(k)));
+		for (int k = 0; k < int(Cmd::kCount); ++k) CHECK(c.Has(Cmd(k)) == (Cmd(k) != Cmd::kCalm));  // calm: empty by default
 		Config::Args a;
 		a.id = 0x200, a.target = 0x301;
 		const auto lines = c.Lines(Cmd::kAttack, a);
@@ -383,8 +383,8 @@ namespace
 		Save(h, a_tag + "map_neutral_illegal");
 		h.console.clear();
 		Key(app, kEnter);
-		CHECK(h.console.size() == 5);  // the hauler marked as everyone's target first (no alarm), then two lines per escort
-		CHECK(!h.console.empty() && h.console[0] == "00000400.cf \"SpaceshipReference.SetAttackShipOnSight\" 1");
+		CHECK(h.console.size() == 6);  // the hauler out of its factions, then the alarm, then two lines per escort
+		CHECK(h.console.size() > 1 && h.console[0] == "fl:isolate 00000400" && h.console[1] == "00000400.cf \"SpaceshipReference.SendAssaultAlarm\"");
 		// the game does not say: the hauler is an enemy now, and the escorts' arrows point at it
 		for (const auto& c : app.Space().contacts) {
 			if (c.id == 0x400) CHECK(c.side == Side::kEnemy);
@@ -396,7 +396,7 @@ namespace
 		h.console.clear();
 		Key(app, kEnter);
 		Key(app, kEnter);
-		CHECK(std::find(h.console.begin(), h.console.end(), "00000400.cf \"SpaceshipReference.SetAttackShipOnSight\" 0") != h.console.end());
+		CHECK(std::find(h.console.begin(), h.console.end(), "fl:isolate 00000400") == h.console.end());  // no calm line set
 		// the game names who fights whom: a neutral that attacks an escort turns red
 		// security in a fight without a ship named (the game names ships only): it aims at the player, red too
 		Contact guard = Ship(0x411, "UC Sentinel", Side::kNeutral, -200, 500, 0, 1.0f, 1.0f, 0x100);
@@ -512,7 +512,7 @@ namespace
 		FakeHost h;
 		const auto dir = g_scratch / "configured";
 		std::filesystem::create_directories(dir);
-		WriteFile(dir / kIniName, "[general]\nversion=15\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
+		WriteFile(dir / kIniName, "[general]\nversion=16\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
 		h.dir = Utf8(dir);
 		Scene(h);
 		App app(h);

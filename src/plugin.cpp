@@ -61,6 +61,7 @@ namespace
 #define HAS(fn) Has(offsetof(StarPhoneAPI, fn))
 
 	RE::ActorValueInfo* ValueInfo(const std::string& a_editorId);
+	void                Isolate(std::uint32_t a_ship);
 
 	// Fleet Link's own lines (the console does not know plugin editor IDs): "fl:global EDID value",
 	// "fl:setav REFID EDID value"
@@ -77,6 +78,9 @@ namespace
 					g->value = std::stof(b);
 					ok = true;
 				}
+			} else if (op == "isolate") {
+				Isolate(std::uint32_t(std::stoul(a, nullptr, 16)));
+				ok = true;
 			} else if (op == "setav") {
 				auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(std::uint32_t(std::stoul(a, nullptr, 16)));
 				auto* av = ValueInfo(b);
@@ -443,6 +447,48 @@ namespace
 			g_sc.inCombat = FindNative("SpaceshipReference", "IsInCombat");
 		};
 		Guard("combat script find", 0, find);
+	}
+
+	// a ship out of every faction and without a crime faction, so that an assault alarm on it reaches nobody else (no
+	// bounty, no security, no passengers of the same faction): SpaceshipReference.RemoveFromAllFactions and
+	// SetCrimeFaction(None), called directly (the console cannot pass None). The crime faction before and after is logged
+	void Isolate(std::uint32_t a_ship)
+	{
+		static RE::BSScript::NF_util::NativeFunctionBase *removeAll = nullptr, *setCrime = nullptr, *getCrime = nullptr;
+		static bool searched = false;
+		FindCombatNatives();
+		if (!searched) {
+			searched = true;
+			auto find = [&]() {
+				removeAll = FindNative("SpaceshipReference", "RemoveFromAllFactions");
+				setCrime = FindNative("SpaceshipReference", "SetCrimeFaction");
+				getCrime = FindNative("SpaceshipReference", "GetCrimeFaction");
+			};
+			Guard("isolate find", 0, find);
+		}
+		auto* ship = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ship);
+		if (!ship) return;
+		auto crime = [&]() -> std::string {
+			RE::BSScript::Variable r;
+			if (!CallShipNative(getCrime, ship, r)) return "?";
+			std::string out = "none";
+			auto        read = [&]() {
+				if (r.is<RE::BSScript::Object>())
+					if (const auto obj = RE::BSScript::get<RE::BSScript::Object>(r)) {
+						auto* vm = RE::GameVM::GetSingleton()->GetVM();
+						if (auto* f = static_cast<RE::TESForm*>(vm->GetObjectHandlePolicy().GetObjectForHandle(static_cast<std::uint32_t>(RE::FormType::kFACT), obj->GetHandle())))
+							out = std::format("{:08X}", f->GetFormID());
+						else out = "set";
+					}
+			};
+			Guard("isolate read", a_ship, read);
+			return out;
+		};
+		const std::string before = crime();
+		RE::BSScript::Variable r1, r2;
+		const bool a = CallShipNative(removeAll, ship, r1);
+		const bool b = CallShipNative(setCrime, ship, r2);  // no argument on our frame: None
+		REX::INFO("isolate: {:08X} '{}': factions removed {}, crime faction {} -> {} ({})", a_ship, RefName(ship), a ? "yes" : "no", before, crime(), b ? "call ok" : "refused");
 	}
 
 	// the ship a ship fights (0: none, or not known)

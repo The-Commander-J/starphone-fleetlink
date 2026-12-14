@@ -48,8 +48,8 @@ Fleet Commander (aus seinen Skripten in `fleet commander - main.ba2`):
 | Befehl | Zeile | Was Fleet Commander dabei tut |
 |---|---|---|
 | `attack` | `{id}.cf "SpaceshipReference.SetAlert" 1 \| {id}.cf "SpaceshipReference.StartCombat" {target} 1` | Angriffsbefehl; nimmt das Begleitschiff ihn nicht an, sendet Fleet Link die Zeile alle 3 s erneut (höchstens 10-mal), bis das Spiel das Ziel als sein Kampfziel nennt |
-| `provoke` | `{target}.cf "SpaceshipReference.SetAttackShipOnSight" 1` | vor dem Angriff auf ein neutrales Schiff, einmal je Befehl: markiert nur dieses Schiff als Ziel (kein Alarm, keine Fraktion wird feindlich; sonst lehnt das Spiel den Kampf ab; leer = aus) |
-| `calm` | `{target}.cf "SpaceshipReference.SetAttackShipOnSight" 0` | kein Befehl mehr auf dem markierten Schiff, es ist aber noch da: Markierung zurücknehmen |
+| `provoke` | `fl:isolate {target} \| {target}.cf "SpaceshipReference.SendAssaultAlarm"` | vor dem Angriff auf ein neutrales Schiff, einmal je Befehl: Ziel aus allen Fraktionen und ohne Verbrechensfraktion, dann Angriffsalarm nur gegen dieses Schiff (sonst lehnt das Spiel den Kampf ab; leer = aus) |
+| `calm` | leer | kein Befehl mehr auf dem Ziel, es ist aber noch da |
 | `distance` | `fl:setav {id} FC_AVIF_FollowDistance {step}` | Sein Folge-Paket liest den Wert des Schiffs als Stufe (150 bis 2500 m) |
 | `directive` | `fl:global FC_GLOB_FleeCombat {value} \| cqf {form:FC_QUST_Manager} "FC_Script_FleetManager.ApplyFleeCombat"` | Gilt für die ganze Flotte |
 | `jump` | `cqf … "FC_Script_FleetManager.OnActorValueLessThan" {id} Health` | Sein Rückzug: GRV-Sprung aus dem Kampf, Hülle und Schild werden aufgefüllt; das Schiff kommt beim nächsten Sprung mit |
