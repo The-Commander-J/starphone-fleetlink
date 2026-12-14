@@ -529,7 +529,7 @@ namespace
 	}
 
 	// a summoned ship's state, for the log: where it is, whether it is landed, shown, loaded
-	std::string ShipState(std::uint32_t a_ship, bool* a_disabled = nullptr, bool* a_landed = nullptr)
+	std::string ShipState(std::uint32_t a_ship, bool* a_disabled = nullptr, bool* a_landed = nullptr, bool* a_loaded = nullptr)
 	{
 		std::string out = "not found";
 		auto        read = [&]() {
@@ -538,6 +538,7 @@ namespace
 			const bool dis = r->IsDisabled(), landed = r->IsSpaceshipLanded();
 			if (a_disabled) *a_disabled = dis;
 			if (a_landed) *a_landed = landed;
+			if (a_loaded) *a_loaded = Loaded(r);
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			auto* own = player ? player->GetSpaceship() : nullptr;
 			out = std::format("cell {:08X}{} landed {} docked {} in space {} disabled {} loaded {} where '{}'",
@@ -554,22 +555,38 @@ namespace
 	{
 		REX::INFO("arrive: {:08X} before the jump: {}", a_ship, ShipState(a_ship));
 		std::thread([a_ship]() {
-			for (const int ms : { 2500, 4000 }) {
+			const auto id = std::format("{:08X}", a_ship);
+			for (const int ms : { 2500, 4000, 4000 }) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-				bool              dis = false, landed = false;
-				std::string       state;
+				bool        dis = false, landed = false, loaded = false;
+				std::string state;
 				{
 					std::lock_guard lk(g_lock);
-					state = ShipState(a_ship, &dis, &landed);
+					state = ShipState(a_ship, &dis, &landed, &loaded);
 				}
-				REX::INFO("arrive: {:08X} {} s after: {}", a_ship, ms == 2500 ? "2.5" : "6.5", state);
-				if (ms == 2500 && dis) {
-					const auto id = std::format("{:08X}", a_ship);
+				REX::INFO("arrive: {} after {} ms more: {}", id, ms, state);
+				if (loaded && !dis) return;
+				if (dis) {
 					REX::INFO("arrive: {} still hidden; shown with its AI on", id);
 					RunConsole(id + ".cf \"ObjectReference.Enable\" 0");
-					RunConsole(id + ".cf \"SpaceshipReference.EnableAI\" 1 0");
-					RunConsole(id + ".cf \"SpaceshipReference.EvaluatePackage\" 1");
+				} else {
+					// shown but not loaded: after a fast travel the ship stood in the orbit's cell without its 3D
+					// (0.1.56); hidden, moved to us after a moment, shown again
+					REX::INFO("arrive: {} shown but not loaded; hidden, moved and shown again", id);
+					RunConsole(id + ".cf \"ObjectReference.Disable\" 0");
+					std::this_thread::sleep_for(std::chrono::milliseconds(800));
+					std::uint32_t home = 0;
+					{
+						std::lock_guard lk(g_lock);
+						auto* player = RE::PlayerCharacter::GetSingleton();
+						if (auto* own = player ? player->GetSpaceship() : nullptr) home = own->GetFormID();
+					}
+					if (home) RunConsole(std::format("{}.cf \"ObjectReference.MoveTo\" {:08X} 0 300 0 1", id, home));
+					std::this_thread::sleep_for(std::chrono::milliseconds(500));
+					RunConsole(id + ".cf \"ObjectReference.Enable\" 0");
 				}
+				RunConsole(id + ".cf \"SpaceshipReference.EnableAI\" 1 0");
+				RunConsole(id + ".cf \"SpaceshipReference.EvaluatePackage\" 1");
 			}
 		}).detach();
 	}

@@ -806,24 +806,67 @@ namespace Fleet
 		MapGeo    m;
 		m.cx = float(g.pad) + float(mapW) / 2;
 		m.rx = float(mapW) * 0.47f;
-		m.ry = std::min(m.rx * 0.55f, float(mapBottom - top) * 0.40f);
-		m.cy = float(top + mapBottom) / 2 + m.ry * 0.12f;
+		m.ry = std::min(m.rx * 0.55f, float(mapBottom - top) * 0.37f);
+		m.cy = float(top + mapBottom) / 2 + m.ry * 0.04f;
 		m.range = v.range;
 		m.zScale = m.ry * 1.0f / v.range;
-		// the plane and its rings
-		FillEllipse(c, m.cx, m.cy, m.rx, m.ry, kBlueLine, 0.06f);
-		Ellipse(c, m.cx, m.cy, m.rx, m.ry, 1.2f, kBlueLine, 0.55f);
-		Ellipse(c, m.cx, m.cy, m.rx / 3, m.ry / 3, 1.0f, kBlueLine, 0.3f);
+		// the plane: a hologram (teal, lit from within, brighter at the rim, scan lines), a bearing scale on the rim,
+		// two faint lines for the view ahead
+		{
+			const Rgb holo{ 79, 214, 208 };
+			FillEllipse(c, m.cx, m.cy, m.rx, m.ry, holo, 0.045f);
+			FillEllipse(c, m.cx, m.cy, m.rx * 0.62f, m.ry * 0.62f, holo, 0.03f);
+			FillEllipse(c, m.cx, m.cy, m.rx * 0.3f, m.ry * 0.3f, holo, 0.035f);
+			for (int i = 1; i <= 6; ++i) {  // inner glow at the rim
+				const float f = 1.0f - 0.012f * float(i);
+				Ellipse(c, m.cx, m.cy, m.rx * f, m.ry * f, 1.6f * s, holo, 0.11f - 0.016f * float(i));
+			}
+			for (int i = 1; i <= 3; ++i)  // outer glow
+				Ellipse(c, m.cx, m.cy, m.rx + float(i) * 1.6f * s, m.ry + float(i) * 1.6f * s, 1.6f * s, holo, 0.12f / float(i));
+			// scan lines across the plane
+			for (float y = m.cy - m.ry; y < m.cy + m.ry; y += 3 * s) {
+				const float t = (y - m.cy) / m.ry, hw = m.rx * std::sqrt(std::max(0.0f, 1 - t * t));
+				c.Fill(int(m.cx - hw), int(y), int(2 * hw), 1, Rgb{ 0, 0, 0 }, 0.16f);
+			}
+			Ellipse(c, m.cx, m.cy, m.rx, m.ry, 1.6f * s, holo, 0.95f);
+			Ellipse(c, m.cx, m.cy, m.rx * 0.97f, m.ry * 0.97f, 0.8f * s, holo, 0.45f);
+			// the bearing scale: a mark every 5 degrees, a long one and the bearing every 45 (000 ahead, clockwise)
+			for (int d = 0; d < 360; d += 5) {
+				const float a = float(d) * 0.0174533f, sx = std::sin(a), sy = -std::cos(a);
+				const bool  major = d % 45 == 0;
+				const float r0 = 1.015f, r1 = r0 + (major ? 0.05f : 0.025f);
+				Stroke(c, m.cx + sx * m.rx * r0, m.cy + sy * m.ry * r0, m.cx + sx * m.rx * r1, m.cy + sy * m.ry * (r0 + (r1 - r0) * 0.9f), major ? 1.4f * s : 1.0f * s, holo,
+					major ? 0.9f : 0.5f);
+				if (major) {
+					char lab[8];
+					std::snprintf(lab, sizeof(lab), "%03d", d);
+					const float lr = r1 + 0.05f, fs = 10.0f * s;
+					const int   tw = c.TextWidth(lab, fs);
+					c.Text(int(m.cx + sx * m.rx * lr) - tw / 2, int(m.cy + sy * (m.ry * lr + 4 * s) - fs * 0.55f), lab, fs, holo, 0.85f);
+				}
+			}
+			// the view ahead: two faint lines from our ship, 45 degrees to either side
+			for (const float side : { -1.0f, 1.0f }) {
+				const float a = side * 0.785398f, ex = m.cx + std::sin(a) * m.rx * 0.97f, ey = m.cy - std::cos(a) * m.ry * 0.97f;
+				const int   n = 12;
+				for (int i = 0; i < n; ++i) {  // fading out toward the rim
+					const float t0 = float(i) / n, t1 = float(i + 1) / n;
+					Stroke(c, m.cx + (ex - m.cx) * t0, m.cy + (ey - m.cy) * t0, m.cx + (ex - m.cx) * t1, m.cy + (ey - m.cy) * t1, 1.0f * s, holo, 0.32f * (1 - t0 * 0.7f));
+				}
+			}
+			Ellipse(c, m.cx, m.cy, m.rx / 3, m.ry / 3, 1.0f * s, holo, 0.4f, true);
+			Ellipse(c, m.cx, m.cy, m.rx * 2 / 3, m.ry * 2 / 3, 0.8f * s, holo, 0.25f, true);
+			Stroke(c, m.cx - m.rx, m.cy, m.cx + m.rx, m.cy, 1.0f, holo, 0.22f);
+			Stroke(c, m.cx, m.cy - m.ry, m.cx, m.cy + m.ry, 1.0f, holo, 0.22f);
+		}
 		const float rr = std::clamp(v.ring / v.range, 0.05f, 1.0f);
 		Ellipse(c, m.cx, m.cy, m.rx * rr, m.ry * rr, 1.1f, kGreenLine, 0.6f, true);
-		Stroke(c, m.cx - m.rx, m.cy, m.cx + m.rx, m.cy, 1.0f, kBlueLine, 0.3f);
-		Stroke(c, m.cx, m.cy - m.ry, m.cx, m.cy + m.ry, 1.0f, kBlueLine, 0.3f);
 		{
 			char buf[32];
 			std::snprintf(buf, sizeof(buf), "%d m", int(v.ring));
 			c.Text(int(m.cx + m.rx * rr + 4 * s), int(m.cy - 14 * s), buf, 11.0f * s, kGreen, 0.85f);
 			const std::string km = v.range >= 1000 ? std::to_string(int(v.range / 100) / 10) + "," + std::to_string(int(v.range / 100) % 10) + " km" : std::to_string(int(v.range)) + " m";
-			c.Text(int(m.cx + m.rx - 30 * s), int(m.cy + 3 * s), km, 11.0f * s, Rgb{ 93, 122, 150 });
+			c.Text(int(m.cx + m.rx - 34 * s), int(m.cy - 14 * s), km, 11.0f * s, Rgb{ 79, 214, 208 }, 0.85f);
 		}
 		auto color = [](const MapContact& k) {
 			if (k.kind == Kind::kPlanet) return kPlanet;
