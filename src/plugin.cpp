@@ -571,19 +571,28 @@ namespace
 					RunConsole(id + ".cf \"ObjectReference.Enable\" 0");
 				} else {
 					// shown but not loaded: after a fast travel the ship stood in the orbit's cell without its 3D
-					// (0.1.56); hidden, moved to us after a moment, shown again
-					REX::INFO("arrive: {} shown but not loaded; hidden, moved and shown again", id);
-					RunConsole(id + ".cf \"ObjectReference.Disable\" 0");
-					std::this_thread::sleep_for(std::chrono::milliseconds(800));
+					// (0.1.56/57); each try another way, so the log shows which one loads it: 1 hidden, near us, shown by
+					// grav jump; 2 the console's own disable / enable; 3 hidden, near us, shown plainly
+					static int tryNo = 0;
+					const int  way = tryNo++ % 3;
+					REX::INFO("arrive: {} shown but not loaded; way {}", id, way + 1);
 					std::uint32_t home = 0;
 					{
 						std::lock_guard lk(g_lock);
 						auto* player = RE::PlayerCharacter::GetSingleton();
 						if (auto* own = player ? player->GetSpaceship() : nullptr) home = own->GetFormID();
 					}
-					if (home) RunConsole(std::format("{}.cf \"ObjectReference.MoveTo\" {:08X} 0 300 0 1", id, home));
-					std::this_thread::sleep_for(std::chrono::milliseconds(500));
-					RunConsole(id + ".cf \"ObjectReference.Enable\" 0");
+					if (way == 1) {
+						RunConsole(id + ".disable");
+						std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+						RunConsole(id + ".enable");
+					} else {
+						RunConsole(id + ".cf \"ObjectReference.Disable\" 0");
+						std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+						if (home) RunConsole(std::format("{}.cf \"ObjectReference.MoveNear\" {:08X} 2 1 2", id, home));
+						std::this_thread::sleep_for(std::chrono::milliseconds(500));
+						RunConsole(id + (way == 0 ? ".cf \"SpaceshipReference.EnableWithGravJumpNoWait\"" : ".cf \"ObjectReference.Enable\" 0"));
+					}
 				}
 				RunConsole(id + ".cf \"SpaceshipReference.EnableAI\" 1 0");
 				RunConsole(id + ".cf \"SpaceshipReference.EvaluatePackage\" 1");

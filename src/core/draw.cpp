@@ -810,7 +810,7 @@ namespace Fleet
 		m.cy = float(top + mapBottom) / 2 + m.ry * 0.04f;
 		m.range = v.range;
 		m.zScale = m.ry * 1.0f / v.range;
-		// the plane: a hologram (teal, lit from within, brighter at the rim, scan lines), a bearing scale on the rim,
+		// the plane: a hologram (teal, lit from within, brighter at the rim), a bearing scale on the rim,
 		// two faint lines for the view ahead
 		{
 			const Rgb holo{ 79, 214, 208 };
@@ -823,11 +823,6 @@ namespace Fleet
 			}
 			for (int i = 1; i <= 3; ++i)  // outer glow
 				Ellipse(c, m.cx, m.cy, m.rx + float(i) * 1.6f * s, m.ry + float(i) * 1.6f * s, 1.6f * s, holo, 0.12f / float(i));
-			// scan lines across the plane
-			for (float y = m.cy - m.ry; y < m.cy + m.ry; y += 3 * s) {
-				const float t = (y - m.cy) / m.ry, hw = m.rx * std::sqrt(std::max(0.0f, 1 - t * t));
-				c.Fill(int(m.cx - hw), int(y), int(2 * hw), 1, Rgb{ 0, 0, 0 }, 0.16f);
-			}
 			Ellipse(c, m.cx, m.cy, m.rx, m.ry, 1.6f * s, holo, 0.95f);
 			Ellipse(c, m.cx, m.cy, m.rx * 0.97f, m.ry * 0.97f, 0.8f * s, holo, 0.45f);
 			// the bearing scale: a mark every 5 degrees, a long one and the bearing every 45 (000 ahead, clockwise)
