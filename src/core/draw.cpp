@@ -344,16 +344,33 @@ namespace Fleet
 
 		void Shade(Canvas& c, int x, int y, int w, int h) { c.Fill(x, y, w, h, Rgb{ 0, 0, 0 }, 0.62f); }
 
+		// diagonal warning stripes (red on dark) between two thin red lines
+		void HazardBand(Canvas& c, int x, int y, int w, int h, float s)
+		{
+			const Rgb stripe{ 214, 74, 58 }, dark{ 30, 16, 18 };
+			c.Fill(x, y, w, h, dark);
+			const int period = std::max(8, int(18 * s)), on = period / 2;
+			for (int r = 0; r < h; ++r)
+				for (int sx = x - period - ((h - r) % period); sx < x + w; sx += period) {
+					const int a = std::max(sx, x), b = std::min(sx + on, x + w);
+					if (b > a) c.Fill(a, y + r, b - a, 1, stripe);
+				}
+			const int line = std::max(1, int(1.5f * s));
+			c.Fill(x, y, w, line, stripe);
+			c.Fill(x, y + h - line, w, line, stripe);
+		}
+
 		void DrawMenu(Canvas& c, const Geo& g, const Menu& m, int x, int y, int w)
 		{
 			if (!m.open) return;
 			const float s = g.s, tf = 12.0f * s, f = 17.0f * s, nf = 13.0f * s;
 			const int   rowH = int(38 * s), pad = int(14 * s);
-			const int   ind = m.red ? int(20 * s) : 0;  // the warning triangle in front of an illegal order
+			const int   ind = m.red ? int(24 * s) : 0;  // the warning triangle in front of an illegal order
 			std::vector<std::string> note = m.note.empty() ? std::vector<std::string>{} : c.Wrap(m.note, nf, w - 2 * pad - ind, 3);
 			// long lists (a crew member and many ships) scroll: a window of rows around the selection
 			const int   n = int(m.items.size());
-			const int   fixed = int(34 * s) + int(10 * s) + (note.empty() ? 0 : int(note.size()) * int(nf * 1.45f) + int(16 * s));
+			const int   band = m.red ? std::max(6, int(11 * s)) : 0;  // hazard stripes above and below an illegal order
+			const int   fixed = int(34 * s) + int(10 * s) + 2 * band + (note.empty() ? 0 : int(note.size()) * int(nf * 1.45f) + int(16 * s));
 			const int   vis = std::clamp((g.promptTop - int(14 * s) - fixed) / std::max(1, rowH), 3, std::max(3, n));
 			const int   shown = std::min(n, vis);
 			const int   first = n > vis ? std::clamp(m.sel - vis / 2, 0, n - vis) : 0;
@@ -362,6 +379,11 @@ namespace Fleet
 			const Rgb edge = m.red ? kRedLine : kInk;
 			c.Fill(x, y, w, h, m.red ? kRedBg : Rgb{ 24, 32, 43 });
 			c.Frame(x, y, w, h, std::max(2, int(2 * s)), edge);
+			if (band) {
+				HazardBand(c, x, y, w, band, s);
+				HazardBand(c, x, y + h - band, w, band, s);
+				y += band;
+			}
 			std::string more;
 			if (n > vis) more = std::string(first > 0 ? "\xe2\x96\xb2" : "") + (first + vis < n ? "\xe2\x96\xbc" : "") + " " + std::to_string(m.sel + 1) + "/" + std::to_string(n);
 			const int mw = more.empty() ? 0 : c.TextWidth(more, tf);
@@ -387,7 +409,7 @@ namespace Fleet
 			if (!note.empty()) {
 				int ny = ry + int(8 * s);
 				c.Fill(x + pad, ny - int(4 * s), w - 2 * pad, 1, m.red ? Rgb{ 90, 42, 42 } : kLine);
-				if (m.red) WarnTriangle(c, float(x + pad) + 7 * s, float(ny) + 4 * s + nf * 0.55f, 7 * s, kYellow, Rgb{ 14, 19, 27 });
+				if (m.red) WarnTriangle(c, float(x + pad) + 9 * s, float(ny) + 4 * s + nf * 0.6f, 9 * s, kRedLine, Rgb{ 42, 21, 23 });
 				for (const auto& l : note) {
 					c.Text(x + pad + ind, ny + int(4 * s), l, nf, m.red ? kRed : kDim);
 					ny += int(nf * 1.45f);
