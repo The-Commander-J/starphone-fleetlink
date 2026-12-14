@@ -32,6 +32,7 @@ namespace Fleet
 		// position relative to the player's ship in metres, in the ship's frame: x right, y ahead, z up
 		float       x = 0, y = 0, z = 0;
 		float       hull = -1, shield = -1;  // 0..1, -1 unknown
+		bool        targetGuessed = false;  // the game named no ship: the player's (a ship in a fight aims at the player)
 		bool        combat = false;
 		uint32_t    target = 0;  // the contact it is attacking (0: none or unknown)
 		std::string pilot;       // ships: who flies it

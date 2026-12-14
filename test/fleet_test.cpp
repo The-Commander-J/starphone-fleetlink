@@ -392,11 +392,15 @@ namespace
 		}
 		Save(h, a_tag + "map_neutral_attacked");
 		// the game names who fights whom: a neutral that attacks an escort turns red
+		// security in a fight without a ship named (the game names ships only): it aims at the player, red too
+		Contact guard = Ship(0x411, "UC Sentinel", Side::kNeutral, -200, 500, 0, 1.0f, 1.0f, 0x100);
+		guard.targetGuessed = true;
+		h.space.contacts.push_back(guard);
 		Contact rambler = Ship(0x410, "Freestar Rambler", Side::kNeutral, 200, 300, 0, 1.0f, 1.0f, 0x201);
 		h.space.contacts.push_back(rambler);
 		Tick(app);
 		for (const auto& c : app.Space().contacts)
-			if (c.id == 0x410) CHECK(c.side == Side::kEnemy);
+			if (c.id == 0x410 || c.id == 0x411) CHECK(c.side == Side::kEnemy);
 		Key(app, kBack);
 
 		// the fleet

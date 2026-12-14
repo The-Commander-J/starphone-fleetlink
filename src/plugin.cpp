@@ -320,7 +320,8 @@ namespace
 	struct ScriptCombat
 	{
 		bool                                          searched = false;
-		RE::BSScript::NF_util::NativeFunctionBase*    target = nullptr;  // GetCombatTarget
+		RE::BSScript::NF_util::NativeFunctionBase*    target = nullptr;    // GetCombatTarget
+		RE::BSScript::NF_util::NativeFunctionBase*    inCombat = nullptr;  // IsInCombat
 		int                                           faults = 0, logged = 0;
 		std::uintptr_t                                lo = 0, hi = 0;    // the game's module
 		alignas(16) std::byte                         stackDummy[0x1000]{};
@@ -398,17 +399,12 @@ namespace
 		return nullptr;
 	}
 
-	// the ship a ship fights (0: none, or not known)
-	std::uint32_t CombatTarget(RE::TESObjectREFR* a_ship)
+	// a native script function of SpaceshipReference without arguments, called on a ship; false: not called
+	bool CallShipNative(RE::BSScript::NF_util::NativeFunctionBase* a_fn, RE::TESObjectREFR* a_ship, RE::BSScript::Variable& a_result)
 	{
-		if (!g_sc.searched) {
-			g_sc.searched = true;
-			auto find = [&]() { g_sc.target = FindNative("SpaceshipReference", "GetCombatTarget"); };
-			Guard("combat script find", 0, find);
-		}
-		if (!g_sc.target || g_sc.faults >= 3 || !a_ship) return 0;
-		std::uint32_t out = 0;
-		auto          call = [&]() {
+		if (!a_fn || g_sc.faults >= 3 || !a_ship) return false;
+		bool ok = false;
+		auto call = [&]() {
 			auto* game = RE::GameVM::GetSingleton();
 			auto* vm = game ? game->GetVM() : nullptr;
 			auto* vmInt = RE::BSScript::Internal::VirtualMachine::GetSingleton();
@@ -426,26 +422,59 @@ namespace
 			RE::BSScript::Variable self;
 			self = std::move(object);
 			self.SetComplexType(info.get());
-			RE::BSScript::Variable result;
 			// a frame of our own: no arguments to read; its stack is a blank block
 			alignas(16) std::byte frame[sizeof(RE::BSScript::StackFrame)]{};
 			*reinterpret_cast<void**>(frame) = g_sc.stackDummy;
-			const bool ok = g_sc.target->MarshallAndDispatch(self, *vmInt, 0, result, *reinterpret_cast<const RE::BSScript::StackFrame*>(frame));
-			if (ok && result.is<RE::BSScript::Object>()) {
-				if (const auto obj = RE::BSScript::get<RE::BSScript::Object>(result)) {
-					const auto h = obj->GetHandle();
-					if (auto* ref = static_cast<RE::TESObjectREFR*>(handles.GetObjectForHandle(type, h))) out = ref->GetFormID();
-				}
-			}
-			if (g_sc.logged < 30 && (out || g_sc.logged < 5)) {
-				++g_sc.logged;
-				REX::INFO("combat script: {:08X} '{}' -> {:08X} (call {})", a_ship->GetFormID(), RefName(a_ship), out, ok ? "ok" : "refused");
-			}
+			ok = a_fn->MarshallAndDispatch(self, *vmInt, 0, a_result, *reinterpret_cast<const RE::BSScript::StackFrame*>(frame));
 		};
 		if (!Guard("combat script call", a_ship->GetFormID(), call)) {
 			if (++g_sc.faults >= 3) REX::INFO("combat script: off after 3 faults");
+			return false;
+		}
+		return ok;
+	}
+
+	void FindCombatNatives()
+	{
+		if (g_sc.searched) return;
+		g_sc.searched = true;
+		auto find = [&]() {
+			g_sc.target = FindNative("SpaceshipReference", "GetCombatTarget");
+			g_sc.inCombat = FindNative("SpaceshipReference", "IsInCombat");
+		};
+		Guard("combat script find", 0, find);
+	}
+
+	// the ship a ship fights (0: none, or not known)
+	std::uint32_t CombatTarget(RE::TESObjectREFR* a_ship)
+	{
+		FindCombatNatives();
+		RE::BSScript::Variable result;
+		const bool             ok = CallShipNative(g_sc.target, a_ship, result);
+		std::uint32_t          out = 0;
+		auto                   read = [&]() {
+			if (ok && result.is<RE::BSScript::Object>())
+				if (const auto obj = RE::BSScript::get<RE::BSScript::Object>(result)) {
+					auto*      vm = RE::GameVM::GetSingleton()->GetVM();
+					const auto type = static_cast<std::uint32_t>(RE::FormType::kREFR);
+					if (auto* ref = static_cast<RE::TESObjectREFR*>(vm->GetObjectHandlePolicy().GetObjectForHandle(type, obj->GetHandle()))) out = ref->GetFormID();
+				}
+		};
+		Guard("combat script result", a_ship ? a_ship->GetFormID() : 0, read);
+		if (g_sc.target && a_ship && g_sc.logged < 30 && (out || g_sc.logged < 5)) {
+			++g_sc.logged;
+			REX::INFO("combat script: {:08X} '{}' -> {:08X} (call {})", a_ship->GetFormID(), RefName(a_ship), out, ok ? "ok" : "refused");
 		}
 		return out;
+	}
+
+	// whether the ship itself fights (its script: SpaceshipReference.IsInCombat); -1: not known
+	int ShipInCombat(RE::TESObjectREFR* a_ship)
+	{
+		FindCombatNatives();
+		RE::BSScript::Variable result;
+		if (!CallShipNative(g_sc.inCombat, a_ship, result) || !result.is<bool>()) return -1;
+		return RE::BSScript::get<bool>(result) ? 1 : 0;
 	}
 
 	void ScanCell(const RE::TESObjectCELL* a_cell)
@@ -637,8 +666,16 @@ namespace
 						}
 				}
 				// the game's script function knows the ship's fight (the pilot's process target stays empty)
-				if (a_config.combatScript && r != ship)
+				if (a_config.combatScript && r != ship) {
 					if (const auto t = CombatTarget(r)) c.target = t;
+					// in a fight without a ship to name: GetCombatTarget names ships only, and a ship that attacks the
+					// player aims at the player (an actor), so the player's ship is its target
+					else if (ShipInCombat(r) == 1 && ship) {
+						c.combat = true;
+						c.target = ship->GetFormID();
+						c.targetGuessed = true;
+					}
+				}
 				{
 					// for the log: whenever a ship takes up another target (or drops it), at most 300 lines
 					static std::map<std::uint32_t, std::uint32_t> lastTarget;
@@ -647,7 +684,8 @@ namespace
 					if (lt->second != c.target && lines < 300) {
 						++lines;
 						auto* tr = c.target ? RE::TESForm::LookupByID<RE::TESObjectREFR>(c.target) : nullptr;
-						REX::INFO("combat: {:08X} '{}' targets {:08X} '{}' (in combat {})", rid, c.name, c.target, tr ? RefName(tr) : std::string(), c.combat ? 1 : 0);
+						REX::INFO("combat: {:08X} '{}' targets {:08X} '{}' (in combat {}){}", rid, c.name, c.target, tr ? RefName(tr) : std::string(), c.combat ? 1 : 0,
+							c.targetGuessed ? " (in a fight, no ship named: the player)" : "");
 					}
 					lt->second = c.target;
 				}

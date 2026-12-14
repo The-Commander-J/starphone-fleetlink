@@ -336,6 +336,9 @@ namespace Fleet
 		std::set<uint32_t> here;
 		for (const auto& c : m_space.contacts) here.insert(c.id);
 		std::erase_if(m_orders, [&](const auto& e) { return !here.count(e.second); });
+		// a guess (in a fight, no ship named: the player) is for strangers only; our own ships fight what they fight
+		for (auto& c : m_space.contacts)
+			if (c.targetGuessed && (c.side == Side::kFleet || c.side == Side::kPlayer)) c.target = 0, c.targetGuessed = false;
 		// whoever the game says attacks the player or an escort is an enemy (and stays so while it is around)
 		std::set<uint32_t> ours;
 		for (const auto& c : m_space.contacts)
