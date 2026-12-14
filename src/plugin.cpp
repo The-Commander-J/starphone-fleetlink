@@ -28,6 +28,7 @@
 #include "win/lang.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -675,6 +676,63 @@ namespace
 		}
 	}
 
+	// which way the ship's nose points in the 3D's rotation: its second column or its second row. Things that do not
+	// move (stations, rocks, markers) drift past opposite to the ship's flight, which runs along its nose; each clear
+	// drift is a vote (a target ahead was drawn at the right, 0.1.54)
+	struct Axes
+	{
+		bool                                          rows = false;
+		int                                           votesRows = 0, votesColumns = 0;
+		std::map<std::uint32_t, std::array<float, 3>> last;
+		const RE::TESObjectCELL*                      cell = nullptr;
+	} g_axes;
+
+	void CheckAxes(const std::vector<RE::TESObjectREFR*>& a_refs, RE::TESObjectREFR* a_ship, const float a_o3[3], const float a_rot[9])
+	{
+		auto& ax = g_axes;
+		if (ax.cell != a_ship->parentCell) ax.last.clear(), ax.cell = a_ship->parentCell;
+		std::map<std::uint32_t, std::array<float, 3>> now;
+		float sum[3]{};
+		int   n = 0;
+		for (RE::TESObjectREFR* r : a_refs) {
+			if (r == a_ship || now.size() >= 300) continue;
+			auto look = [&]() {
+				if (r->IsActor() || r->IsDisabled()) return;
+				const auto* base = r->GetBaseObject().get();
+				if (!base || base->GetFormType() == RE::FormType::kGBFM) return;  // ships move on their own
+				float p[3];
+				if (!World3D(r, p, nullptr)) return;
+				const std::array<float, 3> rel{ p[0] - a_o3[0], p[1] - a_o3[1], p[2] - a_o3[2] };
+				now[r->GetFormID()] = rel;
+				if (const auto it = ax.last.find(r->GetFormID()); it != ax.last.end()) {
+					for (int i = 0; i < 3; ++i) sum[i] += rel[i] - it->second[i];
+					++n;
+				}
+			};
+			Quiet(look);
+		}
+		ax.last.swap(now);
+		if (n < 3) return;
+		const float d[3]{ -sum[0] / n, -sum[1] / n, -sum[2] / n };  // our own move
+		const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+		if (len < 15.0f) return;
+		const float col[3]{ a_rot[1], a_rot[4], a_rot[7] }, row[3]{ a_rot[3], a_rot[4], a_rot[5] };
+		const float dc = (d[0] * col[0] + d[1] * col[1] + d[2] * col[2]) / len, dr = (d[0] * row[0] + d[1] * row[1] + d[2] * row[2]) / len;
+		const float same = col[0] * row[0] + col[1] * row[1] + col[2] * row[2];
+		if (same > 0.9f) return;  // flying straight along an axis: both readings agree
+		const bool before = ax.rows;
+		if (dr > 0.8f && dc < 0.6f) ++ax.votesRows;
+		else if (dc > 0.8f && dr < 0.6f) ++ax.votesColumns;
+		else return;
+		ax.rows = ax.votesRows > ax.votesColumns + 1 ? true : ax.votesColumns > ax.votesRows + 1 ? false : ax.rows;
+		static int logged = 0;
+		if (logged < 20 || before != ax.rows) {
+			++logged;
+			REX::INFO("map: nose check: moved {:.0f} along columns {:.2f} rows {:.2f} (votes columns {} rows {}); nose from the {}{}", len, dc, dr,
+				ax.votesColumns, ax.votesRows, ax.rows ? "rows" : "columns", before != ax.rows ? " (changed)" : "");
+		}
+	}
+
 	bool GameSpace(const Fleet::Config& a_config, bool a_cargo, Fleet::SpaceView& a_out)
 	{
 		a_out = {};
@@ -745,6 +803,8 @@ namespace
 				if (s->parentCell != ship->parentCell) continue;
 				refs.push_back(s);
 			}
+		if (own3d) CheckAxes(refs, ship, o3, rot);
+		const bool rows = g_axes.rows;
 		static int breadcrumbs = 80;  // the first references in space go to the log, so a crash shows where
 		for (RE::TESObjectREFR* r : refs) {
 			const std::uint32_t rid = r->GetFormID();
@@ -768,9 +828,16 @@ namespace
 			c.name = RefName(r);
 			if (own3d) {
 				// into the frame of our ship: its 3D's axes (columns: right, forward, up)
-				c.x = dx * rot[0] + dy * rot[3] + dz * rot[6];
-				c.y = dx * rot[1] + dy * rot[4] + dz * rot[7];
-				c.z = dx * rot[2] + dy * rot[5] + dz * rot[8];
+				// (or its rows: which one holds is learnt from how still things drift past, see CheckAxes)
+				if (rows) {
+					c.x = dx * rot[0] + dy * rot[1] + dz * rot[2];
+					c.y = dx * rot[3] + dy * rot[4] + dz * rot[5];
+					c.z = dx * rot[6] + dy * rot[7] + dz * rot[8];
+				} else {
+					c.x = dx * rot[0] + dy * rot[3] + dz * rot[6];
+					c.y = dx * rot[1] + dy * rot[4] + dz * rot[7];
+					c.z = dx * rot[2] + dy * rot[5] + dz * rot[8];
+				}
 			} else Fleet::ToShipFrame(dx, dy, dz, angle.x, angle.y, angle.z, c.x, c.y, c.z);
 			const auto* rbase = r->GetBaseObject().get();
 			const bool  shipRef = r->IsActor() || (rbase && rbase->GetFormType() == RE::FormType::kGBFM);  // ships: generic base forms
