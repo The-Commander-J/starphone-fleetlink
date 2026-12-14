@@ -461,7 +461,21 @@ namespace Fleet
 				n = -1;  // engaged: leave it to the game
 				continue;
 			}
-			if (n < 0 || n >= 10) continue;
+			if (n < 0) {
+				// it fought and broke off while the target is still there and hostile (the game drops a fight after
+				// some seconds, 0.1.54): the order again, a few times; a target calm again needs a new order (and alarm)
+				const Contact* t = Find(target);
+				int&           again = m_reengage[escort];
+				if (!t || t->side != Side::kEnemy || again >= 8) continue;
+				++again;
+				n = 0;
+				m_host.Log("attack: " + Hex8(escort) + " broke off the fight with " + Hex8(target) + "; order again (" + std::to_string(again) + ")");
+				Config::Args a;
+				a.id = escort, a.target = target;
+				RunLines(m_config.Lines(Cmd::kAttack, a));
+				continue;
+			}
+			if (n >= 10) continue;
 			++n;
 			Config::Args a;
 			a.id = escort, a.target = target;
@@ -801,7 +815,7 @@ namespace Fleet
 				ok = RunLines(m_config.Lines(Cmd::kAttack, a)) && ok;
 				if (!ok) return;
 				m_orders[e->id] = a_item.other;
-				m_engage[e->id] = 0;
+				m_engage[e->id] = 0, m_reengage[e->id] = 0;
 			}
 			m_hostile.insert(a_item.other);
 			MarkCombat();
@@ -816,7 +830,7 @@ namespace Fleet
 			Provoke(a_item.other);
 			if (!Run(Cmd::kAttack, a)) return;
 			m_orders[a_item.id] = a_item.other;
-			m_engage[a_item.id] = 0;
+			m_engage[a_item.id] = 0, m_reengage[a_item.id] = 0;
 			m_hostile.insert(a_item.other);
 			MarkCombat();
 			m_host.Log("attack order: " + Hex8(a_item.id) + " on " + Hex8(a_item.other));
@@ -1917,6 +1931,7 @@ namespace Fleet
 		m_hold.clear();
 		m_gameTarget.clear();
 		m_engage.clear();
+		m_reengage.clear();
 		m_hostile.clear();
 		m_fought.clear();
 		m_menu.open = false;

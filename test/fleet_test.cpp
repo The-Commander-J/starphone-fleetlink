@@ -402,6 +402,20 @@ namespace
 			if (c.side == Side::kFleet) CHECK(c.target == 0x400);
 		}
 		Save(h, a_tag + "map_neutral_attacked");
+		// the escorts fight the hauler, then the game drops the fight while the hauler is still hostile: the order again
+		auto aim = [&](uint32_t a_t) {
+			for (auto& k : h.space.contacts)
+				if (k.id == 0x200 || k.id == 0x201) k.target = a_t;
+			for (int i = 0; i < 3; ++i) Tick(app);
+		};
+		aim(0x400);
+		h.logs.clear();
+		h.console.clear();
+		aim(0);
+		CHECK(std::any_of(h.logs.begin(), h.logs.end(), [](const std::string& l) { return l.find("broke off the fight with 00000400; order again (1)") != std::string::npos; }));
+		CHECK(std::any_of(h.console.begin(), h.console.end(), [](const std::string& l) { return l.find("StartCombat\" 00000400") != std::string::npos; }));
+		CHECK(std::find(h.console.begin(), h.console.end(), "fl:alarm 00000400") == h.console.end());  // no new alarm
+		aim(0);
 		// the whole fleet on the raider instead: no order is left on the hauler, so its mark is taken back
 		Select(app, 0x303);
 		h.console.clear();
