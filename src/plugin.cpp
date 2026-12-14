@@ -78,7 +78,7 @@ namespace
 					g->value = std::stof(b);
 					ok = true;
 				}
-			} else if (op == "isolate") {
+			} else if (op == "alarm" || op == "isolate") {
 				Isolate(std::uint32_t(std::stoul(a, nullptr, 16)));
 				ok = true;
 			} else if (op == "setav") {
@@ -449,46 +449,72 @@ namespace
 		Guard("combat script find", 0, find);
 	}
 
-	// a ship out of every faction and without a crime faction, so that an assault alarm on it reaches nobody else (no
-	// bounty, no security, no passengers of the same faction): SpaceshipReference.RemoveFromAllFactions and
-	// SetCrimeFaction(None), called directly (the console cannot pass None). The crime faction before and after is logged
-	void Isolate(std::uint32_t a_ship)
+	// an assault alarm on one ship only (fl:alarm REFID). The alarm turns the target's whole crime faction against the
+	// player (0.1.46: every UC and Freestar ship at Jemison), so: the ship out of all its factions, its crime faction set
+	// to None through the console, and the alarm only once the game says the crime faction is gone. Else no alarm (and
+	// no attack on that neutral ship): better than a whole system turning hostile
+	std::string CrimeFaction(std::uint32_t a_ship)
 	{
-		static RE::BSScript::NF_util::NativeFunctionBase *removeAll = nullptr, *setCrime = nullptr, *getCrime = nullptr;
-		static bool searched = false;
+		static RE::BSScript::NF_util::NativeFunctionBase* getCrime = nullptr;
+		static bool                                       searched = false;
 		FindCombatNatives();
 		if (!searched) {
 			searched = true;
-			auto find = [&]() {
-				removeAll = FindNative("SpaceshipReference", "RemoveFromAllFactions");
-				setCrime = FindNative("SpaceshipReference", "SetCrimeFaction");
-				getCrime = FindNative("SpaceshipReference", "GetCrimeFaction");
-			};
+			auto find = [&]() { getCrime = FindNative("SpaceshipReference", "GetCrimeFaction"); };
+			Guard("crime find", 0, find);
+		}
+		auto* ship = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ship);
+		RE::BSScript::Variable r;
+		if (!ship || !CallShipNative(getCrime, ship, r)) return "?";
+		std::string out = "none";
+		auto        read = [&]() {
+			if (r.is<RE::BSScript::Object>())
+				if (const auto obj = RE::BSScript::get<RE::BSScript::Object>(r)) {
+					auto* vm = RE::GameVM::GetSingleton()->GetVM();
+					if (auto* f = static_cast<RE::TESForm*>(vm->GetObjectHandlePolicy().GetObjectForHandle(static_cast<std::uint32_t>(RE::FormType::kFACT), obj->GetHandle())))
+						out = std::format("{:08X}", f->GetFormID());
+					else out = "set";
+				}
+		};
+		Guard("crime read", a_ship, read);
+		return out;
+	}
+
+	void RunConsole(const std::string& a_line);
+
+	void Isolate(std::uint32_t a_ship)
+	{
+		static RE::BSScript::NF_util::NativeFunctionBase* removeAll = nullptr;
+		static bool                                       searched = false;
+		FindCombatNatives();
+		if (!searched) {
+			searched = true;
+			auto find = [&]() { removeAll = FindNative("SpaceshipReference", "RemoveFromAllFactions"); };
 			Guard("isolate find", 0, find);
 		}
 		auto* ship = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ship);
 		if (!ship) return;
-		auto crime = [&]() -> std::string {
-			RE::BSScript::Variable r;
-			if (!CallShipNative(getCrime, ship, r)) return "?";
-			std::string out = "none";
-			auto        read = [&]() {
-				if (r.is<RE::BSScript::Object>())
-					if (const auto obj = RE::BSScript::get<RE::BSScript::Object>(r)) {
-						auto* vm = RE::GameVM::GetSingleton()->GetVM();
-						if (auto* f = static_cast<RE::TESForm*>(vm->GetObjectHandlePolicy().GetObjectForHandle(static_cast<std::uint32_t>(RE::FormType::kFACT), obj->GetHandle())))
-							out = std::format("{:08X}", f->GetFormID());
-						else out = "set";
-					}
-			};
-			Guard("isolate read", a_ship, read);
-			return out;
-		};
-		const std::string before = crime();
-		RE::BSScript::Variable r1, r2;
-		const bool a = CallShipNative(removeAll, ship, r1);
-		const bool b = CallShipNative(setCrime, ship, r2);  // no argument on our frame: None
-		REX::INFO("isolate: {:08X} '{}': factions removed {}, crime faction {} -> {} ({})", a_ship, RefName(ship), a ? "yes" : "no", before, crime(), b ? "call ok" : "refused");
+		RE::BSScript::Variable r;
+		const bool removed = CallShipNative(removeAll, ship, r);
+		const std::string before = CrimeFaction(a_ship);
+		REX::INFO("alarm: {:08X} '{}': factions removed {}, crime faction {}", a_ship, RefName(ship), removed ? "yes" : "no", before);
+		// the console's script calls may run a moment later: check after each try
+		std::thread([a_ship, before]() {
+			const std::string id = std::format("{:08X}", a_ship);
+			std::string       crime = before;
+			for (const char* none : { "none", "0" }) {
+				if (crime == "none") break;
+				RunConsole(id + ".cf \"SpaceshipReference.SetCrimeFaction\" " + none);
+				std::this_thread::sleep_for(std::chrono::milliseconds(500));
+				crime = CrimeFaction(a_ship);
+				REX::INFO("alarm: {} crime faction after SetCrimeFaction {}: {}", id, none, crime);
+			}
+			if (crime == "none") {
+				RunConsole(id + ".cf \"SpaceshipReference.SendAssaultAlarm\"");
+				REX::INFO("alarm: {} sent (crime faction gone)", id);
+			} else
+				REX::INFO("alarm: {} NOT sent: crime faction {} stays (the whole faction would turn hostile)", id, crime);
+		}).detach();
 	}
 
 	// the ship a ship fights (0: none, or not known)

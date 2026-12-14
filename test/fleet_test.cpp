@@ -383,8 +383,8 @@ namespace
 		Save(h, a_tag + "map_neutral_illegal");
 		h.console.clear();
 		Key(app, kEnter);
-		CHECK(h.console.size() == 6);  // the hauler out of its factions, then the alarm, then two lines per escort
-		CHECK(h.console.size() > 1 && h.console[0] == "fl:isolate 00000400" && h.console[1] == "00000400.cf \"SpaceshipReference.SendAssaultAlarm\"");
+		CHECK(h.console.size() == 5);  // the alarm on the hauler alone (Fleet Link's own line), then two lines per escort
+		CHECK(!h.console.empty() && h.console[0] == "fl:alarm 00000400");
 		// the game does not say: the hauler is an enemy now, and the escorts' arrows point at it
 		for (const auto& c : app.Space().contacts) {
 			if (c.id == 0x400) CHECK(c.side == Side::kEnemy);
@@ -396,7 +396,7 @@ namespace
 		h.console.clear();
 		Key(app, kEnter);
 		Key(app, kEnter);
-		CHECK(std::find(h.console.begin(), h.console.end(), "fl:isolate 00000400") == h.console.end());  // no calm line set
+		CHECK(std::find(h.console.begin(), h.console.end(), "fl:alarm 00000400") == h.console.end());  // no calm line set
 		// the game names who fights whom: a neutral that attacks an escort turns red
 		// security in a fight without a ship named (the game names ships only): it aims at the player, red too
 		Contact guard = Ship(0x411, "UC Sentinel", Side::kNeutral, -200, 500, 0, 1.0f, 1.0f, 0x100);
@@ -512,7 +512,7 @@ namespace
 		FakeHost h;
 		const auto dir = g_scratch / "configured";
 		std::filesystem::create_directories(dir);
-		WriteFile(dir / kIniName, "[general]\nversion=16\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
+		WriteFile(dir / kIniName, "[general]\nversion=17\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
 		h.dir = Utf8(dir);
 		Scene(h);
 		App app(h);
@@ -790,6 +790,22 @@ namespace
 		CHECK(app.CurrentView() == App::View::kNoCharacter);
 		Save(h, "nochar");
 	}
+
+	// a save from another branch of the game: Fleet Commander counts no ship, so none Fleet Link remembered is in the fleet
+	void TestFleetCountWins()
+	{
+		FakeHost h;
+		h.dir = Utf8(g_scratch);
+		Scene(h);
+		h.days = 5.0f;
+		h.globals["FC_GLOB_NumShipsActiveFleet"] = 0;
+		h.store[kCharacter]["fleet"] = R"({"member":{"00000201":{"v":1,"t":1.0}}})";
+		App app(h);
+		app.Start();
+		Open(app);
+		const auto st = nlohmann::json::parse(h.store[kCharacter]["fleet"], nullptr, false);
+		CHECK(st.is_object() && st["member"].contains("00000201") && st["member"]["00000201"] == 0);
+	}
 }
 
 int main(int argc, char** argv)
@@ -808,6 +824,7 @@ int main(int argc, char** argv)
 	TestPilotAndDeployed();
 	TestLongCrew();
 	TestNoCharacter();
+	TestFleetCountWins();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }

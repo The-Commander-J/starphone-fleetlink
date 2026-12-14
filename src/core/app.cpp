@@ -187,6 +187,18 @@ namespace Fleet
 			}
 		}
 		m_charLoaded = true;
+		// Fleet Commander's own count wins: with no ship in its fleet, no ship is ours (a save from another branch of the
+		// game, later in game time, keeps what Fleet Link remembered from the first one)
+		float fcCount = 0.0f;
+		if (m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", fcCount) && fcCount < 0.5f) {
+			int gone = 0;
+			for (auto& [id, v] : m_member)
+				if (v) v = 0, m_time.erase("member:" + Hex8(id)), ++gone;
+			if (gone) {
+				m_host.Log("fleet: Fleet Commander has no ship in its fleet; " + std::to_string(gone) + " remembered as members dropped");
+				++dropped;
+			}
+		}
 		if (dropped) {
 			// they would come back once the game time passes them again
 			m_host.Log("store: " + std::to_string(dropped) + " changes made later than this save dropped");
@@ -1726,7 +1738,8 @@ namespace Fleet
 		m_check = {};
 		float now = 0.0f, max = 0.0f;
 		if (!c.ship || !m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", now)) return;
-		const bool done = c.add ? now > c.before + 0.5f : now < c.before - 0.5f;
+		// taken out while Fleet Commander counts none: it was not in its fleet anyway
+		const bool done = c.add ? now > c.before + 0.5f : now < c.before - 0.5f || now < 0.5f;
 		if (done) return;
 		// Fleet Commander did not take it: show what the game has, not what was asked
 		m_member.erase(c.ship);
