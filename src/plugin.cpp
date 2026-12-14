@@ -81,6 +81,9 @@ namespace
 			} else if (op == "alarm" || op == "isolate") {
 				Isolate(std::uint32_t(std::stoul(a, nullptr, 16)));
 				ok = true;
+			} else if (op == "arrive") {
+				Arrive(std::uint32_t(std::stoul(a, nullptr, 16)));
+				ok = true;
 			} else if (op == "setav") {
 				auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(std::uint32_t(std::stoul(a, nullptr, 16)));
 				auto* av = ValueInfo(b);
@@ -519,6 +522,52 @@ namespace
 			for (const int ms : { 700, 3000 }) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 				for (const auto p : aboard) RunConsole(std::format("{:08X}.cf \"Actor.StopCombatAlarm\"", p));
+			}
+		}).detach();
+	}
+
+	// a summoned ship's state, for the log: where it is, whether it is landed, shown, loaded
+	std::string ShipState(std::uint32_t a_ship, bool* a_disabled = nullptr, bool* a_landed = nullptr)
+	{
+		std::string out = "not found";
+		auto        read = [&]() {
+			auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ship);
+			if (!r) return;
+			const bool dis = r->IsDisabled(), landed = r->IsSpaceshipLanded();
+			if (a_disabled) *a_disabled = dis;
+			if (a_landed) *a_landed = landed;
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* own = player ? player->GetSpaceship() : nullptr;
+			out = std::format("cell {:08X}{} landed {} docked {} in space {} disabled {} loaded {} where '{}'",
+				r->parentCell ? r->parentCell->GetFormID() : 0, own && own->parentCell == r->parentCell ? " (ours)" : "",
+				int(landed), int(r->IsSpaceshipDocked()), int(r->IsInSpace(false)), int(dis), int(Loaded(r)), LocationName(r));
+		};
+		if (!Guard("ship state", a_ship, read)) out = "fault";
+		return out;
+	}
+
+	// a summon: the ship's state before, and after the jump; a ship still hidden then is shown (a ship taken into
+	// the fleet on the ground did not appear in space, 0.1.51)
+	void Arrive(std::uint32_t a_ship)
+	{
+		REX::INFO("arrive: {:08X} before the jump: {}", a_ship, ShipState(a_ship));
+		std::thread([a_ship]() {
+			for (const int ms : { 2500, 4000 }) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+				bool              dis = false, landed = false;
+				std::string       state;
+				{
+					std::lock_guard lk(g_lock);
+					state = ShipState(a_ship, &dis, &landed);
+				}
+				REX::INFO("arrive: {:08X} {} s after: {}", a_ship, ms == 2500 ? "2.5" : "6.5", state);
+				if (ms == 2500 && dis) {
+					const auto id = std::format("{:08X}", a_ship);
+					REX::INFO("arrive: {} still hidden; shown with its AI on", id);
+					RunConsole(id + ".cf \"ObjectReference.Enable\" 0");
+					RunConsole(id + ".cf \"SpaceshipReference.EnableAI\" 1 0");
+					RunConsole(id + ".cf \"SpaceshipReference.EvaluatePackage\" 1");
+				}
 			}
 		}).detach();
 	}
