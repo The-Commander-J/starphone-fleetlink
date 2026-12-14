@@ -383,14 +383,20 @@ namespace
 		Save(h, a_tag + "map_neutral_illegal");
 		h.console.clear();
 		Key(app, kEnter);
-		CHECK(h.console.size() == 5);  // the assault alarm on the neutral hauler first, then two lines per escort
-		CHECK(!h.console.empty() && h.console[0] == "00000400.cf \"SpaceshipReference.SendAssaultAlarm\"");
+		CHECK(h.console.size() == 5);  // the hauler marked as everyone's target first (no alarm), then two lines per escort
+		CHECK(!h.console.empty() && h.console[0] == "00000400.cf \"SpaceshipReference.SetAttackShipOnSight\" 1");
 		// the game does not say: the hauler is an enemy now, and the escorts' arrows point at it
 		for (const auto& c : app.Space().contacts) {
 			if (c.id == 0x400) CHECK(c.side == Side::kEnemy);
 			if (c.side == Side::kFleet) CHECK(c.target == 0x400);
 		}
 		Save(h, a_tag + "map_neutral_attacked");
+		// the whole fleet on the raider instead: no order is left on the hauler, so its mark is taken back
+		Select(app, 0x303);
+		h.console.clear();
+		Key(app, kEnter);
+		Key(app, kEnter);
+		CHECK(std::find(h.console.begin(), h.console.end(), "00000400.cf \"SpaceshipReference.SetAttackShipOnSight\" 0") != h.console.end());
 		// the game names who fights whom: a neutral that attacks an escort turns red
 		// security in a fight without a ship named (the game names ships only): it aims at the player, red too
 		Contact guard = Ship(0x411, "UC Sentinel", Side::kNeutral, -200, 500, 0, 1.0f, 1.0f, 0x100);
@@ -506,7 +512,7 @@ namespace
 		FakeHost h;
 		const auto dir = g_scratch / "configured";
 		std::filesystem::create_directories(dir);
-		WriteFile(dir / kIniName, "[general]\nversion=14\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
+		WriteFile(dir / kIniName, "[general]\nversion=15\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
 		h.dir = Utf8(dir);
 		Scene(h);
 		App app(h);

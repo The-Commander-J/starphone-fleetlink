@@ -131,6 +131,7 @@ namespace Fleet
 		case Cmd::kSummonAll: return "summon_all";
 		case Cmd::kSettle: return "settle";
 		case Cmd::kProvoke: return "provoke";
+		case Cmd::kCalm: return "calm";
 		default: return "";
 		}
 	}
@@ -195,12 +196,16 @@ namespace Fleet
 			   ";   SetAlert macht es kampfbereit; nimmt es den Befehl nicht an, sendet Fleet Link die Zeile alle 3 s erneut\n"
 			   ";   SetAlert makes it ready to fight; if it ignores the order, Fleet Link sends the line again every 3 s\n"
 			   "attack = {id}.cf \"SpaceshipReference.SetAlert\" 1 | {id}.cf \"SpaceshipReference.StartCombat\" {target} 1\n"
-			   "; Vor dem Angriff auf ein neutrales Schiff (einmal je Befehl): ein Angriffsalarm wie bei einem Angriff des Spielers,\n"
-			   ";   sonst lehnt das Spiel den Kampf gegen ein nicht feindliches Schiff ab (Creation Kit: SendAssaultAlarm;\n"
-			   ";   wie ein eigener Angriff kann das ein Kopfgeld kosten). Leer lassen = nur feindliche Schiffe angreifen\n"
-			   "; before attacking a neutral ship (once per order): an assault alarm as if the player attacked, else the game\n"
-			   ";   refuses combat with a ship that is not hostile (may cost a bounty like an attack of your own); empty = off\n"
-			   "provoke = {target}.cf \"SpaceshipReference.SendAssaultAlarm\"\n"
+			   "; Vor dem Angriff auf ein neutrales Schiff (einmal je Befehl): sonst lehnt das Spiel den Kampf gegen ein nicht\n"
+			   ";   feindliches Schiff ab. SetAttackShipOnSight markiert nur dieses Schiff als Ziel fuer alle (Creation Kit,\n"
+			   ";   wie Actor.SetAttackActorOnSight): kein Alarm, keine Fraktion wird feindlich, kein Kopfgeld.\n"
+			   ";   Frueher: {target}.cf \"SpaceshipReference.SendAssaultAlarm\" (macht die ganze Fraktion feindlich, auch Passagiere)\n"
+			   ";   Leer lassen = nur feindliche Schiffe angreifen\n"
+			   "; before attacking a neutral ship (once per order): marks only that ship as everyone's target (no alarm, no\n"
+			   ";   faction turns hostile, no bounty); empty = attack hostile ships only\n"
+			   "provoke = {target}.cf \"SpaceshipReference.SetAttackShipOnSight\" 1\n"
+			   "; Befehl aufgehoben, das Ziel ist noch da: die Markierung zuruecknehmen / order gone, target still here: undo it\n"
+			   "calm = {target}.cf \"SpaceshipReference.SetAttackShipOnSight\" 0\n"
 			   "; Inventar eines Crewmitglieds / a crew member's inventory\n"
 			   "inventory = {id}.openactorcontainer 1\n"
 			   "; Fleet Commander: Rueckzug per GRV-Sprung wie bei seiner Direktive (das Schiff kehrt beim naechsten Sprung zurueck)\n"

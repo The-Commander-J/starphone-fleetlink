@@ -336,6 +336,17 @@ namespace Fleet
 		std::set<uint32_t> here;
 		for (const auto& c : m_space.contacts) here.insert(c.id);
 		std::erase_if(m_orders, [&](const auto& e) { return !here.count(e.second); });
+		// a neutral ship marked for the attack with no order left on it (ordered elsewhere): unmark it
+		std::erase_if(m_provoked, [&](uint32_t t) {
+			for (const auto& [e, o] : m_orders)
+				if (o == t) return false;
+			if (here.count(t) && m_config.Has(Cmd::kCalm)) {
+				Config::Args a;
+				a.target = t;
+				if (RunLines(m_config.Lines(Cmd::kCalm, a))) m_host.Log("attack: " + Hex8(t) + " no longer ordered; unmarked");
+			}
+			return true;
+		});
 		// a guess (in a fight, no ship named: the player) is for strangers only; our own ships fight what they fight
 		for (auto& c : m_space.contacts)
 			if (c.targetGuessed && (c.side == Side::kFleet || c.side == Side::kPlayer)) c.target = 0, c.targetGuessed = false;
@@ -369,14 +380,17 @@ namespace Fleet
 		}
 	}
 
-	// the game refuses combat with a ship that is not hostile: an assault alarm first, as if the player had attacked it
+	// the game refuses combat with a ship that is not hostile: mark it as everyone's target first (no alarm, no faction)
 	void App::Provoke(uint32_t a_target)
 	{
 		const Contact* t = Find(a_target);
 		if (!t || t->side != Side::kNeutral || !m_config.Has(Cmd::kProvoke)) return;
 		Config::Args a;
 		a.target = a_target;
-		if (RunLines(m_config.Lines(Cmd::kProvoke, a))) m_host.Log("attack: " + Hex8(a_target) + " " + t->name + " is neutral; assault alarm");
+		if (RunLines(m_config.Lines(Cmd::kProvoke, a))) {
+			m_provoked.insert(a_target);
+			m_host.Log("attack: " + Hex8(a_target) + " " + t->name + " is neutral; marked for attack");
+		}
 	}
 
 	// a ship out of the fleet or into it: Fleet Commander takes the crew off and Fleet Link puts it back a moment later.
@@ -1834,6 +1848,7 @@ namespace Fleet
 		m_distance.clear();
 		m_directive.clear();
 		m_orders.clear();
+		m_provoked.clear();
 		m_around.clear();
 		m_aroundKnown = false;
 		m_hold.clear();
@@ -1979,6 +1994,7 @@ namespace Fleet
 
 		// the panel for the selection
 		Panel& p = s.panel;
+		Menu   orders;  // an escort's orders (distance, directive, GRV jump)
 		p.hullLabel = T("Hülle", "Hull");
 		p.shieldLabel = T("Schild", "Shield");
 		if (const Contact* c = Find(m_mapSel)) {
@@ -2011,9 +2027,9 @@ namespace Fleet
 			std::stable_sort(att.begin(), att.end(), [](const Contact* a, const Contact* b) { return a->Distance() < b->Distance(); });  // the nearest first
 			std::vector<Line> by;
 			for (const Contact* o : att) by.push_back({ o->name, Meters(o->Distance(), de), SideColor(*o) });
-			if (!by.empty()) p.sections.push_back({ T("ANGEGRIFFEN VON", "ATTACKED BY"), by }), p.more.resize(p.sections.size()), p.more.back() = T("Angreifer", "attackers");
 			if (const Contact* t = Find(c->target)) p.sections.push_back(
 					{ T("ZIEL", "TARGET"), { Line{ t->name, t->side == Side::kPlayer ? T("du", "you") : Meters(t->Distance(), de), SideColor(*t) } } });
+			if (!by.empty()) p.sections.push_back({ T("ANGEGRIFFEN VON", "ATTACKED BY"), by }), p.more.resize(p.sections.size()), p.more.back() = T("Angreifer", "attackers");
 			if (c->kind == Kind::kCargo) {
 				std::vector<Line> items;
 				for (const auto& it : c->items) {
@@ -2037,19 +2053,40 @@ namespace Fleet
 				ShipInfo info;
 				if (const ShipInfo* si = Ship(c->id)) info = *si;
 				else info.id = c->id, info.name = c->name;
-				p.fields = ShipFields(info, true);
-				p.field = m_field;
-				if (m_field < 0) p.hint = T("Enter: Befehle für ", "Enter: orders for ") + c->name;
+				// its settings under hull and shield; Enter opens its orders as a menu over the map
+				const auto fields = ShipFields(info, true);
+				for (const auto& f : fields)
+					if (!f.button) {
+						std::string l = f.label;
+						for (std::size_t i = 1; i < l.size(); ++i) l[i] = char(std::tolower(static_cast<unsigned char>(l[i])));
+						p.facts.push_back({ l, f.value });
+					}
+				p.hint = T("Enter: Befehle für ", "Enter: orders for ") + c->name;
+				if (m_field >= 0) {
+					orders.open = true;
+					orders.title = Upper(c->name + T(": Befehle", ": orders"));
+					orders.sel = std::clamp(m_field, 0, std::max(0, int(fields.size()) - 1));
+					for (const auto& f : fields) {
+						Button b;
+						if (f.button) b.label = f.value, b.danger = f.danger;
+						else {
+							b.label = f.label.substr(0, 1);
+							for (std::size_t i = 1; i < f.label.size(); ++i) b.label += char(std::tolower(static_cast<unsigned char>(f.label[i])));
+							b.right = "< " + f.value + " >";
+						}
+						orders.items.push_back(b);
+					}
+				}
 			} else if (Attackable(*c))
 				p.hint = T("Enter: Angriffsbefehl", "Enter: attack order");
 			else if (Illegal(*c))
 				p.hint = T("Neutral: Sicherheitsprotokolle aktiv", "Neutral: safety protocols on");
 		}
-		s.menu = MenuScene();
+		s.menu = orders.open ? orders : MenuScene();
 		const std::string back = T("Rücktaste", "Backspace");
 		if (m_menu.open) s.prompts = { { kArrowsUD, T("Auswahl", "Select") }, { "Enter", T("Befehlen", "Order") }, { back, T("Abbrechen", "Cancel") } };
 		else if (m_field >= 0)
-			s.prompts = { { kArrowsUD, T("Feld", "Field") }, { kArrowsLR, T("Ändern", "Change") }, { "Enter", T("Ausführen", "Run") }, { back, T("Karte", "Map") } };
+			s.prompts = { { kArrowsUD, T("Auswahl", "Select") }, { kArrowsLR, T("Ändern", "Change") }, { "Enter", T("Ausführen", "Run") }, { back, T("Schließen", "Close") } };
 		else
 			s.prompts = { { kArrowsUD, T("Flotte", "Fleet") }, { kArrowsLR, T("Ziele", "Targets") }, { "Enter", T("Befehl", "Order") }, { back, T("Zurück", "Back") } };
 		a_draw = [s, w, h]() { return DrawRadar(s, w, h); };

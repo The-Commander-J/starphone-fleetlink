@@ -534,6 +534,102 @@ namespace Fleet
 		}
 	}
 
+	namespace
+	{
+		// the status bar under the map (landscape): the selection with hull, shield and facts at the left, then one column
+		// per section (ZIEL, ANGEGRIFFEN VON, INHALT); a list that does not fit ends in "+N Angreifer"
+		void DrawStatusBar(Canvas& c, const Geo& g, const Panel& p, int x, int y, int w, int h)
+		{
+			if (!p.show) return;
+			const float s = g.s;
+			c.Fill(x, y, w, h, kPanelBg, 0.9f);
+			c.Fill(x, y, w, std::max(3, int(3 * s)), p.edge);
+			const int pad = int(14 * s), gap = int(18 * s);
+			const int ix = x + pad, iw = w - 2 * pad, top = y + int(12 * s);
+			int       bottom = y + h - int(8 * s);
+			if (!p.hint.empty()) {
+				const int hy = bottom - int(18 * s);
+				c.Fill(ix, hy - int(5 * s), iw, 1, kLine);
+				c.TextCentered(ix + iw / 2, hy, c.Fit(p.hint, 12.5f * s, iw), 12.5f * s, kDim);
+				bottom = hy - int(9 * s);
+			}
+			// the selection
+			const int w1 = p.sections.empty() ? iw : int(float(iw) * 0.36f);
+			int       cy = top;
+			c.Text(ix, cy, c.Fit(p.title, 21.0f * s, w1), 21.0f * s, p.titleColor);
+			cy += int(28 * s);
+			if (p.spin >= 0) {
+				Spinner(c, float(ix) + 6 * s, float(cy) + 7 * s, 5 * s, p.spin, kBlue);
+				c.Text(ix + int(16 * s), cy, c.Fit(p.busyText, 12.5f * s, w1 - int(16 * s)), 12.5f * s, kBlue);
+				cy += int(20 * s);
+			} else if (!p.sub.empty()) {
+				c.Text(ix, cy, c.Fit(p.sub, 12.5f * s, w1), 12.5f * s, kDim);
+				cy += int(20 * s);
+			}
+			cy += int(4 * s);
+			const int lw = int(74 * s), rowH = int(20 * s);
+			auto      row = [&](const std::string& a_label) {
+                c.Text(ix, cy, c.Fit(a_label, 13.0f * s, lw - int(4 * s)), 13.0f * s, kDim);
+			};
+			if (p.hull > -2) {
+				row(p.hullLabel);
+				Segments(c, ix + lw, cy + int(4 * s), std::min(w1 - lw, int(150 * s)), std::max(4, int(7 * s)), p.hull, p.hull >= 0 ? HullColor(p.hull) : kGrey);
+				cy += rowH;
+			}
+			if (p.shield > -2 || !p.shieldText.empty()) {
+				row(p.shieldLabel);
+				if (!p.shieldText.empty()) c.Text(ix + lw, cy, p.shieldText, 13.0f * s, kYellow);
+				else Segments(c, ix + lw, cy + int(4 * s), std::min(w1 - lw, int(150 * s)), std::max(4, int(7 * s)), p.shield, kBlueLine);
+				cy += rowH;
+			}
+			for (const auto& [label, value] : p.facts) {
+				if (cy + rowH > bottom) break;
+				row(label);
+				c.Text(ix + lw, cy, c.Fit(value, 13.5f * s, w1 - lw), 13.5f * s, kInk);
+				cy += rowH;
+			}
+			// the sections, side by side: two share the room 40 : 60 (the target, the attackers), else evenly
+			const int n = int(p.sections.size());
+			if (!n) return;
+			int       sx = ix + w1 + gap;
+			const int rest = ix + iw - sx;
+			for (int si = 0; si < n; ++si) {
+				const auto& [title, lines] = p.sections[std::size_t(si)];
+				const int   sw = n == 2 ? (si == 0 ? int(float(rest - gap) * 0.4f) : rest - gap - int(float(rest - gap) * 0.4f)) : (rest - gap * (n - 1)) / n;
+				const bool  cut = std::size_t(si) < p.more.size() && !p.more[std::size_t(si)].empty();
+				int         ly = top + int(2 * s);
+				c.Text(sx, ly, c.Fit(title, 11.0f * s, sw - int(30 * s)), 11.0f * s, kDim);
+				if (cut && lines.size() > 1) {
+					const std::string k = std::to_string(lines.size());
+					c.Text(sx + sw - c.TextWidth(k, 11.0f * s), ly, k, 11.0f * s, kDim);
+				}
+				ly += int(20 * s);
+				const int lh = int(22 * s);
+				const int fit = std::max(1, (bottom - ly) / lh);
+				std::size_t shown = std::min(lines.size(), std::size_t(fit));
+				if (cut && lines.size() > shown) shown = std::size_t(std::max(1, fit - 1));
+				for (std::size_t li = 0; li < shown; ++li) {
+					const Line& l = lines[li];
+					const int   rw = l.right.empty() ? 0 : c.TextWidth(l.right, 12.5f * s);
+					c.Text(sx, ly, c.Fit(l.text, 14.5f * s, sw - rw - int(8 * s)), 14.5f * s, l.color);
+					if (rw) c.Text(sx + sw - rw, ly + int(2 * s), l.right, 12.5f * s, kDim);
+					c.Fill(sx, ly + lh - int(3 * s), sw, 1, Rgb{ 28, 37, 48 });
+					ly += lh;
+				}
+				if (cut && shown < lines.size()) {
+					const std::string t = "+" + std::to_string(lines.size() - shown) + " " + p.more[std::size_t(si)];
+					const Rgb         col = lines[shown].color;
+					const int         tw = c.TextWidth(t, 13.0f * s) + int(12 * s);
+					const int         by = ly + int(2 * s), bh = int(19 * s);
+					for (int xx = sx; xx < sx + tw; xx += 6) c.Fill(xx, by, 3, 1, col), c.Fill(xx, by + bh, 3, 1, col);
+					for (int yy = by; yy < by + bh; yy += 6) c.Fill(sx, yy, 1, 3, col), c.Fill(sx + tw, yy, 1, 3, col);
+					c.Text(sx + int(6 * s), by + int(3 * s), t, 13.0f * s, col);
+				}
+				sx += sw + gap;
+			}
+		}
+	}
+
 	// ---- the map's projection ----
 	void MapGeo::Project(float x, float y, float z, float& a_fx, float& a_fy, float& a_ty) const
 	{
@@ -680,13 +776,16 @@ namespace Fleet
 			if (!v.allNamesNote.empty()) c.Text(lx + int(4 * s), ly + int(1 * s), c.Fit(v.allNamesNote, f, W - g.pad - lx), f, Rgb{ 107, 116, 130 });
 		}
 		const int top = ly + int(26 * s), bottom = g.promptTop - int(8 * s);
-		const int panelW = g.wide ? int(float(W - 2 * g.pad) * 0.42f) : 0;
-		const int mapW = W - 2 * g.pad - (panelW ? panelW + int(16 * s) : 0);
+		// landscape: the map over the whole width, the status bar under it
+		const int statusH = g.wide ? int(205 * s) : 0;
+		const int statusY = bottom - statusH;
+		const int mapBottom = g.wide ? statusY - int(10 * s) : bottom;
+		const int mapW = W - 2 * g.pad;
 		MapGeo    m;
 		m.cx = float(g.pad) + float(mapW) / 2;
 		m.rx = float(mapW) * 0.47f;
-		m.ry = m.rx * 0.55f;
-		m.cy = float(top + bottom) / 2 + m.ry * 0.25f;
+		m.ry = std::min(m.rx * 0.55f, float(mapBottom - top) * 0.40f);
+		m.cy = float(top + mapBottom) / 2 + m.ry * 0.12f;
 		m.range = v.range;
 		m.zScale = m.ry * 1.0f / v.range;
 		// the plane and its rings
@@ -819,10 +918,11 @@ namespace Fleet
 		if (v.contacts.size() <= 1 && !v.empty.empty())
 			c.TextCentered(int(m.cx), int(m.cy + m.ry + 14 * s), c.Fit(v.empty, 14.0f * s, mapW), 14.0f * s, kDim);
 		// the panel
-		if (panelW) DrawPanel(c, g, v.panel, W - g.pad - panelW, top - int(4 * s), panelW, bottom - top + int(4 * s));
+		if (statusH) DrawStatusBar(c, g, v.panel, g.pad, statusY, mapW, statusH);
 		if (v.menu.open) {
 			Shade(c, 0, g.headerBottom - int(6 * s), W, g.promptTop - g.headerBottom + int(6 * s));
-			DrawMenu(c, g, v.menu, g.pad + int(mapW * 0.25f), top + int(60 * s), std::min(W - 2 * g.pad, int(330 * s)));
+			const int mw = std::min(W - 2 * g.pad, int(360 * s));
+			DrawMenu(c, g, v.menu, (W - mw) / 2, top + int(30 * s), mw);
 		}
 		DrawPrompts(c, g, v.prompts, v.promptsLeft);
 		return c.Take();
