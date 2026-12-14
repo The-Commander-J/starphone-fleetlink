@@ -62,6 +62,7 @@ namespace
 
 	RE::ActorValueInfo* ValueInfo(const std::string& a_editorId);
 	void                Isolate(std::uint32_t a_ship);
+	void                Arrive(std::uint32_t a_ship);
 
 	// Fleet Link's own lines (the console does not know plugin editor IDs): "fl:global EDID value",
 	// "fl:setav REFID EDID value"
