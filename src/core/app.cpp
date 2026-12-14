@@ -471,6 +471,25 @@ namespace Fleet
 		}
 	}
 
+	void App::LogOrders()
+	{
+		if (m_orders.empty()) return;
+		auto who = [&](uint32_t a_id) {
+			const Contact* c = Find(a_id);
+			if (!c) return Hex8(a_id) + " (gone)";
+			char buf[160];
+			const auto gt = m_gameTarget.find(a_id);
+			const uint32_t t = gt != m_gameTarget.end() ? gt->second : c->target;
+			std::snprintf(buf, sizeof(buf), " fight %d target %08X hull %.0f%% shield %.0f%% %.0f m", c->combat ? 1 : 0, t, c->hull * 100, c->shield * 100, c->Distance());
+			return Hex8(a_id) + " " + c->name + buf;
+		};
+		int onUs = 0;
+		for (const auto& c : m_space.contacts)
+			if (c.side != Side::kPlayer && c.side != Side::kFleet && c.target && Find(c.target) && (Find(c.target)->side == Side::kPlayer || Find(c.target)->side == Side::kFleet)) ++onUs;
+		for (const auto& [escort, target] : m_orders)
+			m_host.Log(std::string("watch") + (m_shown ? "" : " (phone closed)") + ": " + who(escort) + " -> " + who(target) + "; " + std::to_string(onUs) + " ships on us");
+	}
+
 	const Contact* App::Find(uint32_t a_id) const
 	{
 		if (!a_id) return nullptr;
@@ -1566,6 +1585,7 @@ namespace Fleet
 			m_host.Fetch("photos", "photos");
 			Refresh(true);
 			m_host.SetTimer("tick", 1000, true);
+			m_host.SetTimer("watch", 0, false);
 			m_host.SetTimer("anim", 100, true);  // the map moves with the ships; warnings blink
 			Show();
 			return 0;
@@ -1574,6 +1594,11 @@ namespace Fleet
 			m_menu.open = false;
 			m_host.SetTimer("tick", 0, false);
 			m_host.SetTimer("anim", 0, false);
+			// an attack order running: keep reading the fight while the phone is away (for the log; orders again too)
+			if (!m_orders.empty()) {
+				m_watch = 0;
+				m_host.SetTimer("watch", 3000, true);
+			}
 			return 0;
 		case kKeyEvent:
 			switch (m_view) {
@@ -1640,6 +1665,17 @@ namespace Fleet
 				}
 				return 0;
 			}
+			if (ev.target == "watch") {
+				if (m_shown || m_orders.empty() || ++m_watch > 60) {
+					if (!m_shown && !m_orders.empty()) m_host.Log("watch: 3 minutes over; no more checks while the phone is closed");
+					m_host.SetTimer("watch", 0, false);
+					return 0;
+				}
+				RefreshLists(false);
+				Engage();
+				LogOrders();
+				return 0;
+			}
 			if (ev.target == "slide") {
 				const float d = float(m_first) - m_scroll;
 				if (!m_shown || m_view != View::kBoard || std::fabs(d) < 0.03f) {
@@ -1655,7 +1691,7 @@ namespace Fleet
 			if (ev.target == "tick") {
 				// ships and crew every few seconds (the crew lists take a moment), the map every tick
 				Refresh(++m_ticks % 5 == 0);
-				if (m_ticks % 3 == 0) Engage();
+				if (m_ticks % 3 == 0) Engage(), LogOrders();
 				Redraw();
 			} else if (ev.target == "anim" && m_view == View::kRadar) {
 				++m_anim;
@@ -1873,6 +1909,8 @@ namespace Fleet
 		m_distance.clear();
 		m_directive.clear();
 		m_orders.clear();
+		m_watch = 0;
+		m_host.SetTimer("watch", 0, false);
 		m_provoked.clear();
 		m_around.clear();
 		m_aroundKnown = false;

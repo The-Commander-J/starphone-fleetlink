@@ -118,7 +118,8 @@ namespace
 		{
 			if (auto then = j()) then();
 		}
-		void        Log(const std::string& t) override { std::printf("  log: %s\n", t.c_str()); }
+		std::vector<std::string> logs;
+		void        Log(const std::string& t) override { logs.push_back(t); std::printf("  log: %s\n", t.c_str()); }
 		void        CanvasSize(int& a_w, int& a_h) override { a_w = w, a_h = h; }
 		std::string DataDir() override { return dir; }
 	};
@@ -386,6 +387,15 @@ namespace
 		Key(app, kEnter);
 		CHECK(h.console.size() == 7);  // the alarm on the hauler alone (Fleet Link's own line), then three lines per escort
 		CHECK(!h.console.empty() && h.console[0] == "fl:alarm 00000400");
+		// the phone put away while the order runs: the fight is still read and logged every 3 s
+		app.OnEvent({ kClose, "", 0, 0, "" });
+		CHECK(h.timers.count("watch") && h.timers["watch"] == 3000);
+		h.logs.clear();
+		app.OnEvent({ kTimer, "watch", 0, 0, "" });
+		CHECK(std::any_of(h.logs.begin(), h.logs.end(), [](const std::string& l) { return l.rfind("watch (phone closed): ", 0) == 0; }));
+		Open(app);
+		Key(app, kEnter);  // back to the map
+		Select(app, 0x400);
 		// the game does not say: the hauler is an enemy now, and the escorts' arrows point at it
 		for (const auto& c : app.Space().contacts) {
 			if (c.id == 0x400) CHECK(c.side == Side::kEnemy);

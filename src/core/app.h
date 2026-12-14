@@ -234,6 +234,8 @@ namespace Fleet
 		void                         Engage();
 		void                         HoldCrew();
 		void                         Provoke(uint32_t a_target);
+		void                         LogOrders();  // the fight of each order, for the log (every 3 s while one runs)
+		int                          m_watch = 0;  // checks while the app is closed (at most 60: 3 minutes)
 		uint32_t                     m_restore = 0;  // the ship whose regular crew goes back aboard next
 		// after adding or removing: whether Fleet Commander's count of active ships changed (it refuses beyond its limit)
 		struct FleetCheck
