@@ -381,6 +381,18 @@ namespace Fleet
 						   Hex8(c.target) + (t ? " " + t->name + " (side " + std::to_string(int(t->side)) + ")" : std::string(" (not on the map)")) + ": not ours");
 			}
 		}
+		// a neutral ship marked hostile that fought and is out of the fight again (the game calmed it: bounty paid, fight
+		// over): neutral again, and the next order on it sends the alarm again
+		for (const auto& c : m_space.contacts) {
+			if (c.kind != Kind::kShip || c.side != Side::kNeutral || !m_hostile.count(c.id)) continue;
+			if (c.combat) m_fought.insert(c.id);
+			else if (m_fought.count(c.id)) {
+				m_fought.erase(c.id);
+				m_hostile.erase(c.id);
+				m_provoked.erase(c.id);
+				m_host.Log("map: " + Hex8(c.id) + " " + c.name + " out of the fight: neutral again");
+			}
+		}
 		for (auto& c : m_space.contacts) {
 			if (c.side == Side::kNeutral && c.kind == Kind::kShip && m_hostile.count(c.id)) c.side = Side::kEnemy;
 			if (c.side == Side::kEnemy) m_space.combat = true;
@@ -1868,6 +1880,7 @@ namespace Fleet
 		m_gameTarget.clear();
 		m_engage.clear();
 		m_hostile.clear();
+		m_fought.clear();
 		m_menu.open = false;
 		m_skills = false;
 		m_mapSel = 0;

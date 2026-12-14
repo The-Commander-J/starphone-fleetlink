@@ -398,6 +398,20 @@ namespace
 		Key(app, kEnter);
 		Key(app, kEnter);
 		CHECK(std::find(h.console.begin(), h.console.end(), "fl:alarm 00000400") == h.console.end());  // no calm line set
+		// the hauler fights back, then the game calms it (bounty paid): neutral again, and a new order alarms again
+		for (auto& c : h.space.contacts)
+			if (c.id == 0x400) c.combat = true;
+		Tick(app);
+		for (auto& c : h.space.contacts)
+			if (c.id == 0x400) c.combat = false;
+		Tick(app);
+		for (const auto& c : app.Space().contacts)
+			if (c.id == 0x400) CHECK(c.side == Side::kNeutral);
+		Select(app, 0x400);
+		h.console.clear();
+		Key(app, kEnter);
+		Key(app, kEnter);
+		CHECK(!h.console.empty() && h.console[0] == "fl:alarm 00000400");
 		// the game names who fights whom: a neutral that attacks an escort turns red
 		// security in a fight without a ship named (the game names ships only): it aims at the player, red too
 		Contact guard = Ship(0x411, "UC Sentinel", Side::kNeutral, -200, 500, 0, 1.0f, 1.0f, 0x100);

@@ -492,18 +492,19 @@ namespace
 		if (crime != "none" && crime != "?" && crime != "set") {
 			auto* faction = RE::TESForm::LookupByID<RE::TESFaction>(std::uint32_t(std::stoul(crime, nullptr, 16)));
 			auto* player = RE::PlayerCharacter::GetSingleton();
-			auto  look = [&]() {
-				if (!faction || !player || !player->parentCell) return;
-				player->parentCell->ForEachReference([&](const RE::NiPointer<RE::TESObjectREFR>& r) {
-					auto* act = AsActor(r.get());
-					if (!act || act == player || act->IsDead()) return RE::BSContainer::ForEachResult::kContinue;
-					bool crew = false;
-					for (auto* f : CrewFactions()) crew = crew || act->IsInFaction(f);
-					if (!crew && act->IsInFaction(faction)) aboard.push_back(act->GetFormID());
-					return RE::BSContainer::ForEachResult::kContinue;
-				});
-			};
-			Guard("alarm aboard", a_ship, look);
+			// the actors Fleet Link knows (one pass over all forms), each on its own: walking the cell faulted (0.1.48)
+			auto* cell = player ? player->parentCell : nullptr;
+			if (faction && cell)
+				for (const auto aid : g_actorIds) {
+					auto look = [&]() {
+						auto* act = RE::TESForm::LookupByID<RE::Actor>(aid);
+						if (!act || act == player || act->parentCell != cell || act->IsDead()) return;
+						bool crew = false;
+						for (auto* f : CrewFactions()) crew = crew || act->IsInFaction(f);
+						if (!crew && act->IsInFaction(faction)) aboard.push_back(aid);
+					};
+					Quiet(look);
+				}
 		}
 		for (const auto p : aboard) {
 			auto* act = RE::TESForm::LookupByID<RE::TESObjectREFR>(p);
