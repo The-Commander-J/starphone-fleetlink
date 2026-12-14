@@ -449,10 +449,10 @@ namespace
 		Guard("combat script find", 0, find);
 	}
 
-	// an assault alarm on one ship only (fl:alarm REFID). The alarm turns the target's whole crime faction against the
-	// player (0.1.46: every UC and Freestar ship at Jemison), so: the ship out of all its factions, its crime faction set
-	// to None through the console, and the alarm only once the game says the crime faction is gone. Else no alarm (and
-	// no attack on that neutral ship): better than a whole system turning hostile
+	// an assault alarm on a neutral ship (fl:alarm REFID), with the game's own consequences (bounty, its faction and
+	// security turn hostile: as if the player attacked it). Only the people aboard the player's ship are kept out of it:
+	// passengers of the target's crime faction (tourists of a passenger mission) would turn on the crew, so they leave
+	// that faction first, and their alarm is stopped right after
 	std::string CrimeFaction(std::uint32_t a_ship)
 	{
 		static RE::BSScript::NF_util::NativeFunctionBase* getCrime = nullptr;
@@ -484,36 +484,41 @@ namespace
 
 	void Isolate(std::uint32_t a_ship)
 	{
-		static RE::BSScript::NF_util::NativeFunctionBase* removeAll = nullptr;
-		static bool                                       searched = false;
-		FindCombatNatives();
-		if (!searched) {
-			searched = true;
-			auto find = [&]() { removeAll = FindNative("SpaceshipReference", "RemoveFromAllFactions"); };
-			Guard("isolate find", 0, find);
-		}
 		auto* ship = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ship);
 		if (!ship) return;
-		RE::BSScript::Variable r;
-		const bool removed = CallShipNative(removeAll, ship, r);
-		const std::string before = CrimeFaction(a_ship);
-		REX::INFO("alarm: {:08X} '{}': factions removed {}, crime faction {}", a_ship, RefName(ship), removed ? "yes" : "no", before);
-		// the console's script calls may run a moment later: check after each try
-		std::thread([a_ship, before]() {
-			const std::string id = std::format("{:08X}", a_ship);
-			std::string       crime = before;
-			for (const char* none : { "none", "0" }) {
-				if (crime == "none") break;
-				RunConsole(id + ".cf \"SpaceshipReference.SetCrimeFaction\" " + none);
-				std::this_thread::sleep_for(std::chrono::milliseconds(500));
-				crime = CrimeFaction(a_ship);
-				REX::INFO("alarm: {} crime faction after SetCrimeFaction {}: {}", id, none, crime);
+		const std::string crime = CrimeFaction(a_ship);
+		const std::string id = std::format("{:08X}", a_ship);
+		std::vector<std::uint32_t> aboard;
+		if (crime != "none" && crime != "?" && crime != "set") {
+			auto* faction = RE::TESForm::LookupByID<RE::TESFaction>(std::uint32_t(std::stoul(crime, nullptr, 16)));
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto  look = [&]() {
+				if (!faction || !player || !player->parentCell) return;
+				player->parentCell->ForEachReference([&](const RE::NiPointer<RE::TESObjectREFR>& r) {
+					auto* act = AsActor(r.get());
+					if (!act || act == player || act->IsDead()) return RE::BSContainer::ForEachResult::kContinue;
+					bool crew = false;
+					for (auto* f : CrewFactions()) crew = crew || act->IsInFaction(f);
+					if (!crew && act->IsInFaction(faction)) aboard.push_back(act->GetFormID());
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			};
+			Guard("alarm aboard", a_ship, look);
+		}
+		for (const auto p : aboard) {
+			auto* act = RE::TESForm::LookupByID<RE::TESObjectREFR>(p);
+			REX::INFO("alarm: {:08X} '{}' aboard is of the target's crime faction {}: out of it", p, act ? RefName(act) : std::string(), crime);
+			RunConsole(std::format("{:08X}.cf \"Actor.RemoveFromFaction\" {}", p, crime));
+		}
+		RunConsole(id + ".cf \"SpaceshipReference.SendAssaultAlarm\"");
+		REX::INFO("alarm: {} '{}' (crime faction {}), {} aboard kept out", id, RefName(ship), crime, aboard.size());
+		if (aboard.empty()) return;
+		// whatever reached them anyway: their alarm off, twice (the console's script calls may run a moment later)
+		std::thread([aboard]() {
+			for (const int ms : { 700, 3000 }) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+				for (const auto p : aboard) RunConsole(std::format("{:08X}.cf \"Actor.StopCombatAlarm\"", p));
 			}
-			if (crime == "none") {
-				RunConsole(id + ".cf \"SpaceshipReference.SendAssaultAlarm\"");
-				REX::INFO("alarm: {} sent (crime faction gone)", id);
-			} else
-				REX::INFO("alarm: {} NOT sent: crime faction {} stays (the whole faction would turn hostile)", id, crime);
 		}).detach();
 	}
 
