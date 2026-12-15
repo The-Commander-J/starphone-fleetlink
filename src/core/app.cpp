@@ -1530,19 +1530,24 @@ namespace Fleet
 		m_host.CanvasSize(w, h);
 		const bool row = w > h;  // the tiles side by side (else stacked)
 		switch (a_key) {
+		// landscape: the map (0) over the crew board (2) at the left, the fleet (1) at the right
 		case kLeft:
 		case kRight:
 			if (!row || m_optionsSel) return 1;
-			m_tile = std::clamp(m_tile + (a_key == kRight ? 1 : -1), 0, 2);
+			if (a_key == kRight && m_tile != 1) m_leftTile = m_tile, m_tile = 1;
+			else if (a_key == kLeft && m_tile == 1) m_tile = m_leftTile;
+			else return 1;
 			break;
 		case kUp:
 			if (m_optionsSel) m_optionsSel = false;
+			else if (row && m_tile == 2) m_tile = 0;
 			else if (!row && m_tile > 0) --m_tile;
 			else return 1;
 			break;
 		case kDown:
 			if (m_optionsSel) return 1;
-			if (!row && m_tile < 2) ++m_tile;
+			if (row && m_tile == 0) m_tile = 2;
+			else if (!row && m_tile < 2) ++m_tile;
 			else m_optionsSel = true;
 			break;
 		case kEnter:
@@ -2037,6 +2042,11 @@ namespace Fleet
 				t.lines.push_back({ std::to_string(fleet) + T(" Begleitschiffe", " escorts"), "", Ink::kGreen });
 				if (neutral + stations) t.lines.push_back({ std::to_string(neutral + stations) + T(" Neutrale", " neutral"), "", Ink::kBlue });
 				if (cargo && t.lines.size() < 3) t.lines.push_back({ std::to_string(cargo) + T(" Fracht", " cargo"), "", Rgb{ 236, 236, 230 } });
+				if (enemies) t.badges.push_back({ 0, Ink::kRed, std::to_string(enemies) });
+				t.badges.push_back({ 0, Ink::kGreen, std::to_string(fleet) });
+				if (neutral) t.badges.push_back({ 0, Ink::kBlue, std::to_string(neutral) });
+				if (stations) t.badges.push_back({ 1, Ink::kBlue, std::to_string(stations) });
+				if (cargo) t.badges.push_back({ 2, Rgb{ 236, 236, 230 }, std::to_string(cargo) });
 			}
 			s.tiles.push_back(t);
 		}
@@ -2084,6 +2094,41 @@ namespace Fleet
 		s.optionsSel = m_optionsSel;
 		s.prompts = { { w > h ? kArrowsLR : kArrowsUD, T("Auswahl", "Select") }, { "Enter", T("Öffnen", "Open") },
 			{ T("Rücktaste", "Backspace"), T("Schließen", "Close") } };
+		s.stacked = true;  // landscape only (DrawHome)
+		if (s.stacked) {
+			// the live map: as the map page draws it
+			float far = 0;
+			for (const auto& c : m_space.contacts) {
+				MapContact k;
+				k.id = c.id, k.kind = c.kind, k.side = c.side, k.x = c.x, k.y = c.y, k.z = c.z;
+				s.map.push_back(k);
+				if (c.kind != Kind::kPlanet) far = std::max(far, c.Distance());
+			}
+			s.mapRange = 3000;
+			for (const float r : { 1000.f, 1500.f, 2000.f, 3000.f })
+				if (far * 1.1f <= r) {
+					s.mapRange = r;
+					break;
+				}
+			const auto escorts = Escorts();
+			s.mapRing = float(DistanceOf(escorts.empty() ? 0 : escorts.front()->id));
+			// the live board: the crew without a ship, then each ship of the fleet
+			MiniColumn none;
+			none.title = T("Ohne Schiff", "No ship");
+			none.free = true;
+			for (const auto& m : m_crew)
+				if (!m.dead && !m.ship) none.crew.push_back({ m.name, false });
+			s.board.push_back(none);
+			for (const auto* sh : FleetShips()) {
+				if (!sh->fleet || s.board.size() >= 5) continue;
+				MiniColumn col;
+				col.title = sh->name;
+				for (const auto& m : m_crew)
+					if (!m.dead && m.ship == sh->id) col.crew.push_back({ m.name, m.id == sh->pilot });
+				std::stable_sort(col.crew.begin(), col.crew.end(), [](const auto& a1, const auto& b1) { return a1.second > b1.second; });
+				s.board.push_back(col);
+			}
+		}
 		a_draw = [s, w, h]() { return Fleet::DrawHome(s, w, h); };
 	}
 

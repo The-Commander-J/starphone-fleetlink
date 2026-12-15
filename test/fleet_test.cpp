@@ -365,6 +365,7 @@ namespace
 		Key(app, kBack);
 		CHECK(app.CurrentView() == App::View::kHome);
 		Key(app, kDown);
+		if (a_w > a_h) Key(app, kDown);  // landscape: past the crew board under the map
 		Key(app, kEnter);
 		CHECK(app.CurrentView() == App::View::kOptions);
 		Key(app, kDown);
@@ -375,6 +376,7 @@ namespace
 		Key(app, kBack);
 		CHECK(app.CurrentView() == App::View::kHome);
 		Key(app, kUp);
+		if (a_w > a_h) Key(app, kUp);  // landscape: from the crew board up to the map
 
 		// now the hauler can be attacked: a red menu (the game names no targets for the escorts here, as in space)
 		for (auto& k : h.space.contacts)
@@ -492,7 +494,8 @@ namespace
 		Key(app, kBack);
 
 		// the crew board
-		Key(app, kRight);
+		Key(app, kLeft);
+		Key(app, kDown);  // landscape: the crew board under the map
 		Key(app, kEnter);
 		CHECK(app.CurrentView() == App::View::kBoard);
 		Save(h, a_tag + "board");
@@ -535,6 +538,7 @@ namespace
 		Tick(app);
 		Key(app, kLeft);
 		Key(app, kLeft);
+		Key(app, kUp);  // landscape: from the crew board up to the map
 		Key(app, kEnter);
 		CHECK(app.CurrentView() == App::View::kHome);
 		Save(h, a_tag + "home_planet");
@@ -794,8 +798,7 @@ namespace
 		App app(h);
 		app.Start();
 		Open(app);
-		Key(app, kRight);
-		Key(app, kRight);
+		Key(app, kDown);
 		Key(app, kEnter);
 		CHECK(app.CurrentView() == App::View::kBoard);
 		Key(app, kEnter);  // the first free crew member
@@ -823,8 +826,7 @@ namespace
 		App app(h);
 		app.Start();
 		Open(app);
-		Key(app, kRight);
-		Key(app, kRight);
+		Key(app, kDown);
 		Key(app, kEnter);
 		CHECK(app.CurrentView() == App::View::kBoard);
 		Key(app, kDown);
@@ -865,8 +867,7 @@ namespace
 		App app(h);
 		app.Start();
 		Open(app);
-		Key(app, kRight);
-		Key(app, kRight);
+		Key(app, kDown);
 		Key(app, kEnter);  // the crew board
 		Key(app, kRight);  // the Frontier column
 		for (int i = 0; i < 13; ++i) Key(app, kDown);

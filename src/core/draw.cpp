@@ -1,4 +1,5 @@
 #include "core/draw.h"
+#include "core/image.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,7 @@ namespace Fleet
 	namespace
 	{
 		using namespace Ink;
+		const Rgb kTileArtBg{ 12, 17, 23 };
 		const Rgb kSelBg{ 31, 42, 54 }, kButton{ 20, 27, 36 }, kButtonLine{ 47, 57, 70 }, kPanelBg{ 18, 25, 34 }, kCard{ 26, 35, 48 },
 			kPilotBg{ 21, 41, 30 }, kWarnInk{ 235, 120, 110 }, kRedBg{ 42, 21, 23 }, kTitleBlue{ 74, 159, 224 };
 
@@ -666,6 +668,232 @@ namespace Fleet
 		a_ty = a_fy - std::clamp(z * zScale, -ry * 1.4f, ry * 1.4f);
 	}
 
+	namespace
+	{
+		// the stacked start page (landscape): live pictures over the whole tile, the title at the top left
+		void Badges(Canvas& c, float s, const Tile& t, int right, int y)
+		{
+			// one under the other: the symbol, then the number, right-aligned
+			const float f = 15.0f * s;
+			int         nw = 0;
+			for (const auto& b : t.badges) nw = std::max(nw, c.TextWidth(b.text, f));
+			for (const auto& b : t.badges) {
+				const int   tx = right - c.TextWidth(b.text, f);
+				const float gx = float(right - nw) - 14 * s, gy = float(y) + 9 * s;
+				c.Text(tx, y, b.text, f, b.color);
+				if (b.glyph == 1) Square(c, gx, gy, 5 * s, b.color, true);
+				else if (b.glyph == 2) Diamond(c, gx, gy, 5.5f * s, b.color, false);
+				else Triangle(c, gx, gy, 6 * s, b.color, true);
+				y += int(24 * s);
+			}
+		}
+
+		void MiniMap(Canvas& c, float s, const HomeScene& v, float cx, float cy, float rx, float ry, float a)
+		{
+			const Rgb holo{ 79, 214, 208 };
+			FillEllipse(c, cx, cy, rx, ry, holo, 0.05f * a);
+			FillEllipse(c, cx, cy, rx * 0.5f, ry * 0.5f, holo, 0.035f * a);
+			for (int i = 1; i <= 3; ++i) Ellipse(c, cx, cy, rx + float(i) * 1.5f * s, ry + float(i) * 1.5f * s, 1.5f * s, holo, 0.1f / float(i) * a);
+			Ellipse(c, cx, cy, rx, ry, 1.4f * s, holo, 0.9f * a);
+			for (int d = 0; d < 360; d += 15) {  // the bearing scale, coarser
+				const float an = float(d) * 0.0174533f, sx = std::sin(an), sy = -std::cos(an);
+				const bool  major = d % 90 == 0;
+				const float r1 = 1.0f + (major ? 0.06f : 0.03f);
+				Stroke(c, cx + sx * rx * 1.01f, cy + sy * ry * 1.01f, cx + sx * rx * r1, cy + sy * ry * r1, 1.0f * s, holo, (major ? 0.8f : 0.45f) * a);
+			}
+			for (const float side : { -1.0f, 1.0f }) {
+				const float an = side * 0.785398f;
+				Stroke(c, cx, cy, cx + std::sin(an) * rx * 0.96f, cy - std::cos(an) * ry * 0.96f, 1.0f * s, holo, 0.22f * a);
+			}
+			Ellipse(c, cx, cy, rx / 3, ry / 3, 0.9f * s, holo, 0.35f * a, true);
+			Ellipse(c, cx, cy, rx * 2 / 3, ry * 2 / 3, 0.8f * s, holo, 0.22f * a, true);
+			if (v.mapRing > 0) {
+				const float rr = std::clamp(v.mapRing / v.mapRange, 0.05f, 1.0f);
+				Ellipse(c, cx, cy, rx * rr, ry * rr, 1.0f, kGreenLine, 0.5f * a, true);
+			}
+			MapGeo m;
+			m.cx = cx, m.cy = cy, m.rx = rx, m.ry = ry, m.range = v.mapRange, m.zScale = ry / v.mapRange;
+			struct P
+			{
+				const MapContact* k;
+				float             fx, fy, ty;
+			};
+			std::vector<P> pts;
+			for (const auto& k : v.map) {
+				if (k.kind == Kind::kPlanet || k.side == Side::kPlayer) continue;
+				P p{ &k, 0, 0, 0 };
+				m.Project(k.x, k.y, k.z, p.fx, p.fy, p.ty);
+				pts.push_back(p);
+			}
+			std::sort(pts.begin(), pts.end(), [](const P& a1, const P& b1) { return a1.fy < b1.fy; });
+			auto color = [](const MapContact& k) {
+				if (k.kind == Kind::kCargo) return kInk;
+				return k.side == Side::kFleet ? kGreen : k.side == Side::kEnemy ? kRed : kBlue;
+			};
+			for (const auto& p : pts) {
+				const Rgb col = color(*p.k);
+				FillEllipse(c, p.fx, p.fy, 2.5f * s, 1.3f * s, col, 0.6f * a);
+				if (std::fabs(p.ty - p.fy) > 3) Stroke(c, p.fx, p.fy, p.fx, p.ty, 1.2f * s, Mix(kPanelBg, col, a), 0.8f, p.ty > p.fy ? 2.5f * s : 0);
+			}
+			for (const auto& p : pts) {
+				const Rgb  col = Mix(kPanelBg, color(*p.k), a);
+				const bool above = p.k->z >= -20;
+				if (p.k->kind == Kind::kStation) Square(c, p.fx, p.ty, 5 * s, col, above);
+				else if (p.k->kind == Kind::kCargo) Diamond(c, p.fx, p.ty, 4.5f * s, col, false);
+				else Triangle(c, p.fx, p.ty, 5.5f * s, col, above);
+			}
+			Arrow(c, cx, cy - 3 * s, 7 * s, Mix(kPanelBg, kGreen, a));
+		}
+
+		void MiniBoard(Canvas& c, float s, const HomeScene& v, int x, int y, int w, int h)
+		{
+			const int n = std::max(1, int(v.board.size())), gap = int(8 * s);
+			const int cw = (w - gap * (n - 1)) / n, rh = int(22 * s);
+			for (int i = 0; i < n && i < int(v.board.size()); ++i) {
+				const MiniColumn& col = v.board[std::size_t(i)];
+				const int          cx = x + i * (cw + gap);
+				c.Fill(cx, y, cw, std::max(2, int(3 * s)), col.free ? kYellow : kBlueLine);
+				c.Text(cx, y + int(7 * s), c.Fit(col.title, 12.0f * s, cw), 12.0f * s, col.free ? kYellow : kDim);
+				int ry = y + int(28 * s);
+				for (std::size_t k = 0; k < col.crew.size(); ++k) {
+					if (ry + rh > y + h) {
+						c.Text(cx + int(4 * s), ry + int(2 * s), "+" + std::to_string(col.crew.size() - k), 11.5f * s, kDim);
+						break;
+					}
+					const bool pilot = col.crew[k].second;
+					c.Fill(cx, ry, cw, rh - int(4 * s), pilot ? kPilotBg : kCard);
+					if (pilot) c.Frame(cx, ry, cw, rh - int(4 * s), 1, kGreenLine);
+					c.Text(cx + int(6 * s), ry + int(3 * s), c.Fit(col.crew[k].first, 11.5f * s, cw - int(12 * s)), 11.5f * s, kInk);
+					ry += rh;
+				}
+			}
+		}
+
+		// the fleet tile's picture (variant C, Michael's choice): carried in the DLL, decoded once
+		const Image& FleetArt()
+		{
+			static const Image art = []() {
+				static const unsigned char bytes[] = {
+#include "core/fleet_art.inc"
+				};
+				Image im;
+				if (!DecodeFit(std::string(reinterpret_cast<const char*>(bytes), sizeof(bytes)), 800, 640, im)) im = {};
+				return im;
+			}();
+			return art;
+		}
+
+		// over the picture: dark at the bottom (into the tile) and behind the title, a faint grid, corner marks
+		void ArtOverlay(Canvas& c, float s, int x, int y, int w, int h)
+		{
+			const int st = std::max(2, int(3 * s));
+			for (int yy = 0; yy < h; yy += 2) {
+				const float fy = float(yy) / float(h);
+				const float keep = std::pow(std::clamp((1.0f - fy) / 0.45f, 0.0f, 1.0f), 1.2f);
+				if (keep < 1.0f) c.Fill(x, y + yy, w, std::min(2, h - yy), kTileArtBg, 1.0f - keep);
+				if (fy < 0.42f)
+					for (int xx = 0; xx < w; xx += st) {
+						const float fx = float(xx) / float(w);
+						const float d = 1.0f - std::hypot(fx / 0.75f, fy / 0.42f);
+						if (d <= 0) break;
+						c.Fill(x + xx, y + yy, std::min(st, w - xx), std::min(2, h - yy), kTileArtBg, 0.85f * std::pow(d, 0.8f) * keep);
+					}
+			}
+			const Rgb holo{ 79, 214, 208 };
+			const int step = std::max(8, int(24 * s * 0.75f));
+			for (int gx = step; gx < w; gx += step) c.Fill(x + gx, y, 1, h, holo, 0.06f);
+			for (int gy = step; gy < h; gy += step) c.Fill(x, y + gy, w, 1, holo, 0.06f);
+			const int L = int(18 * s * 0.75f), t = std::max(1, int(2 * s * 0.75f)), m = int(8 * s * 0.75f);
+			const int x0 = x + m, y0 = y + m, x1 = x + w - m, y1 = y + h - m;
+			c.Fill(x0, y0, L, t, holo, 0.8f), c.Fill(x0, y0, t, L, holo, 0.8f);
+			c.Fill(x1 - L, y0, L, t, holo, 0.8f), c.Fill(x1 - t, y0, t, L, holo, 0.8f);
+			c.Fill(x0, y1 - t, L, t, holo, 0.8f), c.Fill(x0, y1 - L, t, L, holo, 0.8f);
+			c.Fill(x1 - L, y1 - t, L, t, holo, 0.8f), c.Fill(x1 - t, y1 - L, t, L, holo, 0.8f);
+		}
+
+		void StackTile(Canvas& c, float s, const HomeScene& v, int i, int x, int y, int tw, int th, int ph, bool sel)
+		{
+			const Tile& t = v.tiles[std::size_t(i)];
+			const Rgb   ink = t.enabled ? kInk : Rgb{ 90, 98, 110 };
+			const float a = t.enabled ? 1.0f : 0.35f;
+			const int   bar = std::max(2, int(3 * s)), pad = int(16 * s);
+			c.Fill(x, y, tw, th, sel ? Rgb{ 26, 37, 50 } : kPanelBg, 0.92f);
+			// the picture: the whole tile (map, board), the head of the fleet tile at the map's height
+			const int pich = i == 1 ? ph : th - bar;
+			c.Fill(x, y + bar, tw, pich, kTileArtBg);
+			const bool art = i == 1 && !FleetArt().Empty();
+			if (art) {
+				c.Cover(FleetArt(), x, y + bar, tw, pich);
+				ArtOverlay(c, s, x, y + bar, tw, pich);
+			}
+			c.Fill(x, y, tw, bar, t.enabled ? kBlueLine : Rgb{ 40, 60, 80 });
+			const int tyy = y + bar + int(10 * s);
+			const int tl = c.Text(x + pad, tyy, c.Fit(t.title, 22.0f * s, tw / 2), 22.0f * s, ink);
+			if (i == 0) {
+				// as large as the tile lets it: room above the plane for the stalks, beside it for the title and the counts
+				const float side = 80 * s;
+				float       ry = (float(pich) - 26 * s) / 2.45f;
+				const float rx = std::min(ry / 0.4f, float(tw) / 2 - side);
+				ry = std::min(ry, rx * 0.5f);
+				const float cy = float(y + bar + pich) - 14 * s - ry;
+				MiniMap(c, s, v, float(x) + float(tw) / 2, cy, rx, ry, a);
+				if (t.enabled) Badges(c, s, t, x + tw - pad, tyy + int(5 * s));
+				else c.Text(x + tw - pad - c.TextWidth(t.locked, 13.5f * s), tyy + int(6 * s), t.locked, 13.5f * s, kDim);
+			} else if (i == 2) {
+				if (!t.count.empty()) c.Text(x + pad + tl + int(8 * s), tyy + int(8 * s), t.count, 13.0f * s, kDim);
+				// the facts at the top right, more at the bottom left
+				int ly = tyy + int(2 * s);
+				for (std::size_t k = 0; k < t.lines.size() && k < 2; ++k) {
+					const Line& l = t.lines[k];
+					const int   lw = c.TextWidth(l.text, 13.5f * s);
+					c.Text(x + tw - pad - lw, ly, l.text, 13.5f * s, l.color);
+					ly += int(19 * s);
+				}
+				const int more = int(t.lines.size()) - 2;
+				const int by = y + th - int(12 * s) - std::max(0, more) * int(19 * s);
+				MiniBoard(c, s, v, x + pad, y + bar + int(52 * s), tw - 2 * pad, by - (y + bar + int(52 * s)) - int(6 * s));
+				for (int k = 0; k < more; ++k) c.Text(x + pad, by + k * int(19 * s), t.lines[std::size_t(k + 2)].text, 13.5f * s, t.lines[std::size_t(k + 2)].color);
+			} else {
+				if (!t.count.empty()) c.Text(x + pad + tl + int(8 * s), tyy + int(8 * s), t.count, 13.0f * s, kDim);
+				auto ship = [&](float cx, float cy, float k, Rgb edge) {
+					std::vector<std::pair<float, float>> p = { { cx - 50 * k, cy }, { cx - 28 * k, cy - 10 * k }, { cx + 10 * k, cy - 11 * k },
+						{ cx + 38 * k, cy - 3 * k }, { cx + 46 * k, cy }, { cx + 38 * k, cy + 3 * k }, { cx + 10 * k, cy + 11 * k }, { cx - 28 * k, cy + 10 * k } };
+					Poly(c, p, Rgb{ 44, 56, 70 });
+					PolyLine(c, p, 1.4f, edge);
+				};
+				if (!art) {  // no picture: the drawn ships
+					const float pcx = float(x) + float(tw) / 2, pcy = float(y + bar) + float(pich) * 0.58f;
+					const float k = std::min(float(tw) / 180.0f, float(pich - 40 * s) / 110.0f);
+					ship(pcx - 30 * k, pcy - 28 * k, k * 0.65f, Rgb{ 93, 122, 150 });
+					ship(pcx + 4 * k, pcy + 2 * k, k, kGreen);
+					ship(pcx + 34 * k, pcy + 30 * k, k * 0.6f, Rgb{ 93, 122, 150 });
+				}
+				const int ix = x + pad, iw = tw - 2 * pad;
+				int       ty = y + bar + pich + int(14 * s);
+				for (const auto& l : t.lines) {
+					c.Text(ix, ty, c.Fit(l.text, 15.0f * s, iw), 15.0f * s, l.color);
+					ty += int(23 * s);
+				}
+				for (const auto& sh : t.ships) {
+					if (ty + int(44 * s) > y + th) break;
+					const int nw = c.Text(ix, ty, c.Fit(sh.name, 14.5f * s, iw - int(20 * s)), 14.5f * s, sh.noPilot ? kYellow : kInk);
+					if (sh.warn) WarnTriangle(c, float(ix + nw) + 10 * s, float(ty) + 8 * s, 6 * s, kYellow, Rgb{ 14, 19, 27 });
+					ty += int(20 * s);
+					Segments(c, ix, ty, iw, std::max(3, int(4 * s)), sh.hull, kGreenLine, 6);
+					Segments(c, ix, ty + std::max(4, int(6 * s)), iw, std::max(3, int(4 * s)), sh.shield, kBlueLine, 6);
+					ty += int(14 * s);
+					if (!sh.directive.empty()) {
+						Disc(c, float(ix) + 4 * s, float(ty) + 6 * s, 3.5f * s, sh.directiveColor);
+						c.Text(ix + int(12 * s), ty, c.Fit(sh.directive, 11.5f * s, iw - int(12 * s)), 11.5f * s, sh.directiveColor);
+						ty += int(18 * s);
+					}
+					ty += int(6 * s);
+				}
+			}
+			if (sel) c.Frame(x - 3, y - 3, tw + 6, th + 6, std::max(2, int(3 * s)), kInk);
+		}
+	}
+
 	// ---- start page ----
 	Image DrawHome(const HomeScene& v, int W, int H)
 	{
@@ -676,24 +904,37 @@ namespace Fleet
 		Header(c, g, v.header, v.right, v.combat, v.combatLabel);
 		const int n = std::max(1, int(v.tiles.size())), gap = int(14 * s);
 		const int top = g.headerBottom + int(8 * s), bottom = g.promptTop - int(56 * s);
-		const bool row = g.wide;
-		const int tw = row ? (W - 2 * g.pad - gap * (n - 1)) / n : W - 2 * g.pad;
-		const int th = row ? bottom - top : (bottom - top - gap * (n - 1)) / n;
+		const bool stack = g.wide && v.stacked && n == 3;
+		const int  colW = (W - 2 * g.pad - gap * (n - 1)) / n;
 		for (int i = 0; i < n; ++i) {
 			const Tile& t = v.tiles[std::size_t(i)];
-			const int   x = row ? g.pad + i * (tw + gap) : g.pad, y = row ? top : top + i * (th + gap);
+			bool        row = g.wide;
+			int         tw = row ? colW : W - 2 * g.pad;
+			int         th = row ? bottom - top : (bottom - top - gap * (n - 1)) / n;
+			int         x = row ? g.pad + i * (tw + gap) : g.pad, y = row ? top : top + i * (th + gap);
+			if (stack) {
+				if (i == 1) x = g.pad + 2 * (colW + gap);  // the fleet: the third column, full height
+				else {
+					row = false;  // map (0) above the crew board (2), each two columns wide
+					tw = 2 * colW + gap, th = (bottom - top - gap) / 2;
+					x = g.pad, y = i == 0 ? top : top + th + gap;
+				}
+				StackTile(c, s, v, i, x, y, tw, th, (bottom - top - gap) / 2 - std::max(2, int(3 * s)), i == v.sel && !v.optionsSel);
+				continue;
+			}
 			const bool  sel = i == v.sel && !v.optionsSel;
 			c.Fill(x, y, tw, th, sel ? Rgb{ 26, 37, 50 } : kPanelBg, 0.92f);
 			c.Fill(x, y, tw, std::max(2, int(3 * s)), t.enabled ? kBlueLine : Rgb{ 40, 60, 80 });
 			// the preview fills the head of the tile
-			const int ph = row ? int(float(th) * 0.36f) : int(float(th) * 0.5f), pw = row ? tw : int(float(tw) * 0.4f);
+			const int ph = row ? int(float(th) * (stack ? 0.3f : 0.36f)) : stack ? th - std::max(2, int(3 * s)) : int(float(th) * 0.5f);
+			const int pw = row ? tw : int(float(tw) * (stack ? 0.46f : 0.4f));
 			const int px = x, py = y + std::max(2, int(3 * s));
 			c.Fill(px, py, pw, ph, Rgb{ 12, 17, 23 });
 			const float pcx = float(px) + float(pw) / 2, pcy = float(py) + float(ph) / 2;
 			const float a = t.enabled ? 1.0f : 0.35f;
 			auto        A = [&](Rgb col) { return Mix(kPanelBg, col, a); };
 			if (t.preview == 0) {
-				const float rx = float(pw) * 0.42f, ry = float(ph) * 0.3f, cy = pcy + float(ph) * 0.1f;
+				const float rx = float(pw) * 0.42f, ry = std::min(float(ph) * 0.3f, rx * 0.42f), cy = pcy + ry * 0.5f;
 				FillEllipse(c, pcx, cy, rx, ry, kBlueLine, 0.07f * a);
 				Ellipse(c, pcx, cy, rx, ry, 1.2f, A(kBlueLine));
 				Ellipse(c, pcx, cy, rx * 0.5f, ry * 0.5f, 1.0f, A(kGreenLine), 0.8f, true);
@@ -718,12 +959,13 @@ namespace Fleet
 				ship(pcx + 34 * k, pcy + 30 * k, k * 0.6f, Rgb{ 93, 122, 150 });
 			} else {
 				const int cols = 4, cw = (pw - int(30 * s)) / cols;
+				const int oy = std::max(0, (ph - int(100 * s)) / 2);  // a tall preview: the board in its middle
 				for (int col = 0; col < cols; ++col) {
 					const int cx = px + int(12 * s) + col * (cw + int(2 * s));
-					c.Fill(cx, py + int(12 * s), cw - int(4 * s), std::max(2, int(3 * s)), col == 0 ? kYellow : kBlueLine);
+					c.Fill(cx, py + oy + int(12 * s), cw - int(4 * s), std::max(2, int(3 * s)), col == 0 ? kYellow : kBlueLine);
 					const int rowsN = col == 0 ? 2 : 4 - col % 2;
 					for (int r = 0; r < rowsN; ++r) {
-						const int ry = py + int(22 * s) + r * int(18 * s);
+						const int ry = py + oy + int(22 * s) + r * int(18 * s);
 						if (ry + int(14 * s) > py + ph) break;
 						const bool pilot = r == 0 && col > 0;
 						c.Fill(cx, ry, cw - int(4 * s), int(14 * s), pilot ? kPilotBg : kCard);

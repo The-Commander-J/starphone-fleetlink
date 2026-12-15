@@ -48,6 +48,17 @@ namespace Fleet
 	};
 
 	// ---- the start page: three tiles ----
+	struct MapContact
+	{
+		uint32_t    id = 0;
+		std::string name;
+		Kind        kind = Kind::kShip;
+		Side        side = Side::kNeutral;
+		float       x = 0, y = 0, z = 0;  // metres in the player's ship frame
+		bool        warn = false;          // shields down (fleet)
+		uint32_t    target = 0;
+	};
+
 	struct TileShip  // the fleet tile: one row per ship
 	{
 		std::string name;
@@ -65,6 +76,20 @@ namespace Fleet
 		bool                  enabled = true;
 		std::string           locked;  // shown on a disabled tile
 		int                   preview = 0;  // 0 map, 1 ships, 2 board
+		struct Badge
+		{
+			int         glyph = 0;  // 0 ship, 1 station, 2 cargo
+			Rgb         color{};
+			std::string text;
+		};
+		std::vector<Badge> badges;  // stacked page: the counts at the top right (symbol and number)
+	};
+
+	struct MiniColumn  // stacked page: the crew board in small (a ship and who is aboard)
+	{
+		std::string                               title;
+		bool                                      free = false;  // the crew without a ship
+		std::vector<std::pair<std::string, bool>> crew;          // name, flies it
 	};
 
 	struct HomeScene
@@ -76,19 +101,13 @@ namespace Fleet
 		std::string       optionsLabel;  // the button under the tiles
 		bool              optionsSel = false;
 		Prompts           prompts;
+		bool              stacked = false;  // landscape: map and crew board one over the other, the fleet the third column (tiles 0, 2 | 1)
+		std::vector<MapContact> map;        // stacked: the live map in the tile
+		float             mapRange = 1500, mapRing = 0;
+		std::vector<MiniColumn> board;  // stacked: the live crew board in the tile
 	};
 
 	// ---- the tactical map ----
-	struct MapContact
-	{
-		uint32_t    id = 0;
-		std::string name;
-		Kind        kind = Kind::kShip;
-		Side        side = Side::kNeutral;
-		float       x = 0, y = 0, z = 0;  // metres in the player's ship frame
-		bool        warn = false;          // shields down (fleet)
-		uint32_t    target = 0;
-	};
 
 	struct Field  // a value changed with left / right (distance, directive), or a button
 	{
