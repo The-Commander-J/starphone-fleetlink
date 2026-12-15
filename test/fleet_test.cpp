@@ -678,6 +678,62 @@ namespace
 		CHECK(stored.is_object() && !stored["member"].contains("00000200"));
 	}
 
+	// a summoned escort the game shows but never loads (taken into the fleet on the ground): out of the fleet and back
+	// in once, as a ship Fleet Commander stored comes at once (0.1.60)
+	void TestSummonReadd()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "readd";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		std::erase_if(h.space.contacts, [](const Contact& c) { return c.id == 0x200; });  // not around
+		App app(h);
+		app.Start();
+		Open(app);
+		Key(app, kRight);
+		Key(app, kEnter);
+		Key(app, kDown);   // Mantis Vanguard
+		Key(app, kEnter);
+		Key(app, kDown);
+		Key(app, kDown);
+		Key(app, kDown);   // remove
+		Key(app, kEnter);
+		Dialog(app, "fleet_remove", 0);
+		app.OnEvent({ kTimer, "restore", 0, 0, "" });
+		Key(app, kEnter);
+		Key(app, kDown);   // add
+		Key(app, kEnter);
+		CHECK(h.dialogTag == "fleet_add");
+		Dialog(app, "fleet_add", 0);
+		app.OnEvent({ kTimer, "restore", 0, 0, "" });
+		CHECK(h.timers.count("summon") && h.timers["summon"] == 3000);
+		h.console.clear();
+		app.OnEvent({ kTimer, "summon", 0, 0, "" });
+		CHECK(!h.console.empty() && h.console[0] == "fl:arrive 00000200");
+		h.timers.erase("readd_out");
+		for (int i = 0; i < 1000 && !h.timers.count("readd_out"); ++i) app.OnEvent({ kTimer, "busy", 0, 0, "" });
+		CHECK(h.timers.count("readd_out"));
+		h.console.clear();
+		app.OnEvent({ kTimer, "readd_out", 0, 0, "" });
+		CHECK(!h.console.empty() && h.console[0] == "cqf 01000806 \"FC_Script_FleetManager.RemoveShipFromActiveFleet\" 00000200");
+		CHECK(h.timers.count("readd") && h.timers["readd"] == 6000);
+		h.console.clear();
+		app.OnEvent({ kTimer, "readd", 0, 0, "" });
+		CHECK(!h.console.empty() && h.console[0] == "cqf 01000806 \"FC_Script_FleetManager.AddShipToActiveFleet\" 00000200");
+		// the regulars go back aboard, the pilot brings it
+		h.console.clear();
+		app.OnEvent({ kTimer, "restore", 0, 0, "" });
+		CHECK(!h.console.empty() && h.console.back() == "cqf 01000806 \"FC_Script_FleetManager.AssignPilot\" 00000010 00000200");
+		CHECK(h.timers.count("summon") && h.timers["summon"] == 3000);
+		// a second time it only says so
+		app.OnEvent({ kTimer, "summon", 0, 0, "" });
+		h.timers.erase("readd_out");
+		h.dialogTag.clear();
+		for (int i = 0; i < 1000 && h.dialogTag.empty(); ++i) app.OnEvent({ kTimer, "busy", 0, 0, "" });
+		CHECK(!h.timers.count("readd_out") && h.dialogTag == "info");
+	}
+
 	// changes follow the save: one made later in the game than the loaded save is dropped; the first add keeps the crew
 	void TestSaveBinding()
 	{
@@ -864,6 +920,7 @@ int main(int argc, char** argv)
 	TestLongCrew();
 	TestNoCharacter();
 	TestFleetCountWins();
+	TestSummonReadd();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }

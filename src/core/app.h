@@ -226,6 +226,8 @@ namespace Fleet
 		std::map<uint32_t, int>      m_hold;      // ship -> tick until which its regulars show aboard (Fleet Commander takes them off and back)
 		std::map<uint32_t, uint32_t> m_orders;   // escort -> the ship it was ordered to attack (the game does not tell)
 		std::map<uint32_t, uint32_t> m_gameTarget;  // escort -> the target the game gives it (before the order wins)
+		std::set<uint32_t>           m_readdTried;  // ships taken out of the fleet and back in because they stayed unloaded
+		uint32_t                     m_readd = 0;
 		std::map<uint32_t, int>      m_reengage;    // escort -> times the order was sent again after it broke off a fight
 		std::map<uint32_t, int>      m_engage;      // escort -> attack lines sent again while it ignores its order
 		std::set<uint32_t>           m_provoked;  // neutral ships marked for attack by order (calm when no order is left on them)
@@ -258,6 +260,8 @@ namespace Fleet
 		int               m_spin = 0;
 		void              AddBusy(Cmd a_cmd, uint32_t a_crew, uint32_t a_ship);
 		void              StepBusy();
+		bool              FleetRemove(uint32_t a_ship);
+		bool              FleetAdd(uint32_t a_ship);
 		int               SpinFor(uint32_t a_crew, uint32_t a_ship) const;  // -1: not busy
 		uint32_t          m_summon = 0;  // the ship to bring over once it has a pilot
 		std::set<uint32_t> m_around;     // escorts around at the last look: one that turns up again gets engines, AI and crew

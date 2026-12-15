@@ -1654,6 +1654,26 @@ namespace Fleet
 				}
 				return 0;
 			}
+			if (ev.target == "readd_out") {
+				if (m_readd && FleetRemove(m_readd)) m_host.SetTimer("readd", 6000, false);
+				else m_readd = 0;
+				Refresh(true);
+				return 0;
+			}
+			if (ev.target == "readd") {
+				const uint32_t id = m_readd;
+				m_readd = 0;
+				Refresh(true);
+				const ShipInfo* sh = Ship(id);
+				// back in: the regulars go aboard and the pilot brings it (RestoreRegulars summons it)
+				if (sh && !sh->fleet && m_space.inSpace) {
+					m_host.Log("summon: " + sh->name + " out of the fleet (where '" + sh->where + "'); back in");
+					FleetAdd(id);
+					Refresh(true);
+				} else if (sh)
+					m_host.Log("summon: " + sh->name + " still in the fleet or not in space; not taken back in");
+				return 0;
+			}
 			if (ev.target == "settle") {
 				const uint32_t id = m_settle;
 				m_settle = 0;
@@ -1728,51 +1748,15 @@ namespace Fleet
 					m_host.Sound("ok");
 					m_field = m_fleetField = -1;
 				} else if (ev.target == "fleet_remove") {
-					// keep who flies and crews it, then take it out
-					float before = 0.0f;
-					const bool counted = m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", before);
-					if (Run(Cmd::kFleetRemove, a)) {
-						AddBusy(Cmd::kFleetRemove, 0, m_pending);
-						if (counted) {
-							m_check = { m_pending, before, false };
-							m_host.SetTimer("fleetcheck", 2000, false);
-						}
-						CaptureRegulars(m_pending);
-						// Fleet Commander takes the crew off (UnassignAllCrewFromShip); the crew stays with the ship, so it goes back aboard
-						if (m_regulars.count(m_pending)) {
-							m_restore = m_pending;
-							m_hold[m_pending] = m_ticks + 15;
-							m_host.SetTimer("restore", 2500, false);
-						}
-						m_member[m_pending] = 0;
-						Stamp("member", m_pending);
-						SaveCharacter();
+					if (FleetRemove(m_pending)) {
 						m_host.Sound("ok");
 						m_fleetField = -1;
 						Refresh(true);
 					}
 				} else if (ev.target == "fleet_add") {
-					// first time in the fleet with a crew aboard: that crew becomes its regulars, so it comes back
-					if (!m_regulars.count(m_pending)) CaptureRegulars(m_pending);
-					float before = 0.0f;
-					const bool counted = m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", before);
-					if (Run(Cmd::kFleetAdd, a)) {
-						AddBusy(Cmd::kFleetAdd, 0, m_pending);
-						if (counted) {
-							m_check = { m_pending, before, true };
-							m_host.SetTimer("fleetcheck", 2000, false);
-						}
-						m_member[m_pending] = 1;
-						Stamp("member", m_pending);
-						SaveCharacter();
+					if (FleetAdd(m_pending)) {
 						m_host.Sound("ok");
 						m_fleetField = -1;
-						// Fleet Commander takes the crew off first (its script runs on its own), then the regulars go back
-						if (m_regulars.count(m_pending)) {
-							m_restore = m_pending;
-							m_hold[m_pending] = m_ticks + 15;
-							m_host.SetTimer("restore", 2500, false);
-						}
 						Refresh(true);
 					}
 				} else if (ev.target == "fire" && Run(Cmd::kFire, a)) {
@@ -1840,6 +1824,58 @@ namespace Fleet
 		return -1;
 	}
 
+	bool App::FleetRemove(uint32_t a_ship)
+	{
+		Config::Args a;
+		a.id = a_ship;
+		// keep who flies and crews it, then take it out
+		float      before = 0.0f;
+		const bool counted = m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", before);
+		if (!Run(Cmd::kFleetRemove, a)) return false;
+		AddBusy(Cmd::kFleetRemove, 0, a_ship);
+		if (counted) {
+			m_check = { a_ship, before, false };
+			m_host.SetTimer("fleetcheck", 2000, false);
+		}
+		CaptureRegulars(a_ship);
+		// Fleet Commander takes the crew off (UnassignAllCrewFromShip); the crew stays with the ship, so it goes back aboard
+		if (m_regulars.count(a_ship)) {
+			m_restore = a_ship;
+			m_hold[a_ship] = m_ticks + 15;
+			m_host.SetTimer("restore", 2500, false);
+		}
+		m_member[a_ship] = 0;
+		Stamp("member", a_ship);
+		SaveCharacter();
+		return true;
+	}
+
+	bool App::FleetAdd(uint32_t a_ship)
+	{
+		Config::Args a;
+		a.id = a_ship;
+		// first time in the fleet with a crew aboard: that crew becomes its regulars, so it comes back
+		if (!m_regulars.count(a_ship)) CaptureRegulars(a_ship);
+		float      before = 0.0f;
+		const bool counted = m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", before);
+		if (!Run(Cmd::kFleetAdd, a)) return false;
+		AddBusy(Cmd::kFleetAdd, 0, a_ship);
+		if (counted) {
+			m_check = { a_ship, before, true };
+			m_host.SetTimer("fleetcheck", 2000, false);
+		}
+		m_member[a_ship] = 1;
+		Stamp("member", a_ship);
+		SaveCharacter();
+		// Fleet Commander takes the crew off first (its script runs on its own), then the regulars go back
+		if (m_regulars.count(a_ship)) {
+			m_restore = a_ship;
+			m_hold[a_ship] = m_ticks + 15;
+			m_host.SetTimer("restore", 2500, false);
+		}
+		return true;
+	}
+
 	void App::StepBusy()
 	{
 		++m_spin;
@@ -1872,8 +1908,16 @@ namespace Fleet
 						m_host.Log("  " + sh->name + ": where '" + sh->where + "', fleet " + std::to_string(sh->fleet) + ", distance " +
 								   std::to_string(sh->distance) + ", pilot " + Hex8(sh->pilot));
 						// the game keeps a ship taken into the fleet on the ground unloaded until the next grav jump
-						// (0.1.57-0.1.59: no way of showing it again loaded it; a jump did)
-						if (m_shown)
+						// (0.1.57-0.1.59: no way of showing it again loaded it; a jump did). A ship out of the fleet is
+						// stored by Fleet Commander, and one taken from there into the fleet in space came at once
+						// (0.1.60): so out of the fleet and back in, once for each ship
+						if (sh->fleet && sh->distance < 0 && m_space.inSpace && !m_readdTried.count(sh->id) && m_config.Has(Cmd::kFleetRemove) &&
+							m_config.Has(Cmd::kFleetAdd)) {
+							m_readdTried.insert(sh->id);
+							m_readd = sh->id;
+							m_host.Log("summon: " + sh->name + " not loaded; out of the fleet and back in, as a stored ship comes");
+							m_host.SetTimer("readd_out", 300, false);  // not here: this runs through the busy list
+						} else if (m_shown)
 							m_host.Dialog("info", T("Schiff kommt nicht", "Ship does not come"),
 								sh->name + T(" steht im Orbit bereit, wird vom Spiel aber noch nicht geladen. Nach deinem nächsten GRV-Sprung ist es dabei.",
 												 " is waiting in orbit, but the game does not load it yet. After your next grav jump it is with you."),
@@ -1940,6 +1984,8 @@ namespace Fleet
 		m_gameTarget.clear();
 		m_engage.clear();
 		m_reengage.clear();
+		m_readdTried.clear();
+		m_readd = 0;
 		m_hostile.clear();
 		m_fought.clear();
 		m_menu.open = false;
