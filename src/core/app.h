@@ -216,7 +216,7 @@ namespace Fleet
 		std::map<uint32_t, std::string> m_picture;  // ship -> photo path
 		std::map<uint32_t, int>  m_pilotOf;    // ship -> its pilot as set through Fleet Link (the id's bits; 0: none)
 		std::map<uint32_t, int>  m_known;      // crew -> 1: seen as the player's crew (stamped: follows the save)
-		std::map<uint32_t, int>  m_member;     // ship -> 1 added to / 0 taken out of the active fleet through Fleet Link
+		std::map<uint32_t, int>  m_member;     // ship -> 1 added to / 0 taken out of the active fleet through Fleet Link / 2 waiting for space
 		struct Regulars
 		{
 			uint32_t              pilot = 0;

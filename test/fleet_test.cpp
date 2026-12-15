@@ -738,8 +738,8 @@ namespace
 		CHECK(!h.timers.count("readd_out") && h.dialogTag == "info");
 	}
 
-	// an escort taken into the fleet on the ground: nothing brings it there, so Fleet Link watches for the start
-	// into space and summons it then (0.1.62: it stayed behind)
+	// an escort taken into the fleet on the ground waits: Fleet Commander gets it only in space, where a ship it takes
+	// comes at once (0.1.62/0.1.63: taken on the ground, nothing brought it)
 	void TestLaunchFromGround()
 	{
 		FakeHost h;
@@ -765,11 +765,12 @@ namespace
 		Key(app, kEnter);
 		Key(app, kDown);   // add
 		Key(app, kEnter);
-		Dialog(app, "fleet_add", 0);
-		CHECK(h.timers.count("await_space") && h.timers["await_space"] == 3000);
-		app.OnEvent({ kTimer, "restore", 0, 0, "" });
 		h.console.clear();
-		app.OnEvent({ kTimer, "summon", 0, 0, "" });  // on the ground: nothing to do yet
+		Dialog(app, "fleet_add", 0);
+		CHECK(h.console.empty());  // nothing to Fleet Commander on the ground
+		CHECK(h.timers.count("await_space") && h.timers["await_space"] == 3000);
+		Save(h, "fleet_waiting");
+		app.OnEvent({ kTimer, "summon", 0, 0, "" });  // nothing to bring yet
 		CHECK(h.console.empty());
 		h.timers.erase("launch");
 		app.OnEvent({ kTimer, "await_space", 0, 0, "" });  // still landed
@@ -777,17 +778,58 @@ namespace
 		h.space.inSpace = true;  // take-off
 		app.OnEvent({ kTimer, "await_space", 0, 0, "" });
 		CHECK(h.timers["await_space"] == 0);
-		CHECK(h.timers.count("launch") && h.timers["launch"] == 8000);
+		CHECK(h.timers.count("launch") && h.timers["launch"] == 3000);
 		for (int i = 0; i < 40 && h.timers["busy"]; ++i) app.OnEvent({ kTimer, "busy", 0, 0, "" });
 		app.OnEvent({ kTimer, "launch", 0, 0, "" });
-		CHECK(h.timers.count("summon") && h.timers["summon"] == 300);
+		CHECK(!h.console.empty() && h.console[0] == "cqf 01000806 \"FC_Script_FleetManager.AddShipToActiveFleet\" 00000200");
+		// the regulars go aboard, the pilot brings it
+		h.console.clear();
+		app.OnEvent({ kTimer, "restore", 0, 0, "" });
+		CHECK(!h.console.empty() && h.console.back() == "cqf 01000806 \"FC_Script_FleetManager.AssignPilot\" 00000010 00000200");
+		CHECK(h.timers.count("summon") && h.timers["summon"] == 3000);
 		h.console.clear();
 		app.OnEvent({ kTimer, "summon", 0, 0, "" });
 		CHECK(!h.console.empty() && h.console[0] == "fl:arrive 00000200");
-		// one try per start: the fallback (out of the fleet and back in) takes it from here
-		h.timers.erase("summon");
+	}
+
+	// taken off the waiting list on the ground: Fleet Commander never hears of it
+	void TestQueueRemove()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "queueremove";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		h.space.inSpace = false;
+		App app(h);
+		app.Start();
+		Open(app);
+		Key(app, kRight);
+		Key(app, kEnter);
+		Key(app, kDown);
+		Key(app, kEnter);
+		Key(app, kDown);
+		Key(app, kDown);
+		Key(app, kDown);   // remove
+		Key(app, kEnter);
+		Dialog(app, "fleet_remove", 0);
+		app.OnEvent({ kTimer, "restore", 0, 0, "" });
+		Key(app, kEnter);
+		Key(app, kDown);   // add: waits
+		Key(app, kEnter);
+		Dialog(app, "fleet_add", 0);
+		Key(app, kEnter);
+		Key(app, kDown);   // a waiting ship: picture, remove
+		Key(app, kEnter);
+		CHECK(h.dialogTag == "fleet_remove");
+		h.console.clear();
+		Dialog(app, "fleet_remove", 0);
+		CHECK(h.console.empty());
+		h.space.inSpace = true;
+		app.OnEvent({ kTimer, "await_space", 0, 0, "" });
+		for (int i = 0; i < 40 && h.timers["busy"]; ++i) app.OnEvent({ kTimer, "busy", 0, 0, "" });
 		app.OnEvent({ kTimer, "launch", 0, 0, "" });
-		CHECK(!h.timers.count("summon"));
+		for (const auto& c : h.console) CHECK(c.find("AddShipToActiveFleet") == std::string::npos);
 	}
 
 	// changes follow the save: one made later in the game than the loaded save is dropped; the first add keeps the crew
@@ -975,6 +1017,7 @@ int main(int argc, char** argv)
 	TestFleetCountWins();
 	TestSummonReadd();
 	TestLaunchFromGround();
+	TestQueueRemove();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }

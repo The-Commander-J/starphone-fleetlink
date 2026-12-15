@@ -187,13 +187,18 @@ namespace Fleet
 			}
 		}
 		m_charLoaded = true;
+		for (const auto& [id, v] : m_member)
+			if (v == 2) {
+				AwaitSpace(Hex8(id));  // saved while waiting on the ground
+				break;
+			}
 		// Fleet Commander's own count wins: with no ship in its fleet, no ship is ours (a save from another branch of the
 		// game, later in game time, keeps what Fleet Link remembered from the first one)
 		float fcCount = 0.0f;
 		if (m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", fcCount) && fcCount < 0.5f) {
 			int gone = 0;
 			for (auto& [id, v] : m_member)
-				if (v) v = 0, m_time.erase("member:" + Hex8(id)), ++gone;
+				if (v == 1) v = 0, m_time.erase("member:" + Hex8(id)), ++gone;
 			if (gone) {
 				m_host.Log("fleet: Fleet Commander has no ship in its fleet; " + std::to_string(gone) + " remembered as members dropped");
 				++dropped;
@@ -274,7 +279,10 @@ namespace Fleet
 		if (m_space.inSpace && !m_wasInSpace && m_charLoaded) {
 			m_readdTried.clear();  // a new start: the trick may be needed once more
 			m_launchTried.clear();
-			m_host.SetTimer("launch", 8000, false);
+			bool queued = false;
+			for (const auto& [id, v] : m_member)
+				if (v == 2) queued = true;
+			m_host.SetTimer("launch", queued ? 3000 : 8000, false);
 		}
 		m_wasInSpace = m_space.inSpace;
 		if (a_ships) {
@@ -300,12 +308,14 @@ namespace Fleet
 			for (auto& s : m_ships) {
 				if (s.home) continue;
 				// added or taken out through Fleet Link (Fleet Commander does not tell which ships are in its fleet)
-				if (const auto it = m_member.find(s.id); it != m_member.end()) s.fleet = it->second != 0;
+				if (const auto it = m_member.find(s.id); it != m_member.end()) s.fleet = it->second != 0, s.waiting = it->second == 2;
 				// the pilot Fleet Link set, while that person is still aboard
 				if (!s.pilot)
 					if (const auto it = m_pilotOf.find(s.id); it != m_pilotOf.end() && it->second)
 						if (const CrewMember* m = Member(uint32_t(it->second)); m && !m->dead && m->ship == s.id) s.pilot = m->id;
 				if (s.follow >= 0) m_distance[s.id] = s.follow;
+				if (s.waiting && !s.pilot)
+					if (const auto it = m_regulars.find(s.id); it != m_regulars.end()) s.pilot = it->second.pilot;
 				if (s.fleet && s.directive != Directive::kUnknown) m_directive[s.id] = int(s.directive);
 			}
 		}
@@ -856,6 +866,19 @@ namespace Fleet
 			if (cmd == Cmd::kAssign)
 				if (const ShipInfo* sh = Ship(a.ship); sh && !sh->home && !sh->pilot && m_config.Has(Cmd::kPilot))
 					if (const CrewMember* m = Member(a.id); m && m->CanPilot()) cmd = Cmd::kPilot;
+			// a ship waiting for the start: Fleet Commander does not know it yet, so the pilot is kept for then
+			if (cmd == Cmd::kPilot)
+				if (const ShipInfo* sh = Ship(a.ship); sh && sh->waiting) {
+					m_regulars[sh->id].pilot = a.id;
+					Stamp("regulars", sh->id);
+					NotePilot(a.id, sh->id);
+					SaveCharacter();
+					m_host.Log("queue: pilot " + Hex8(a.id) + " for " + sh->name + " once it is in the fleet");
+					m_host.Sound("ok");
+					m_menu.open = false;
+					Refresh(true);
+					return;
+				}
 			if (!Run(cmd, a)) return;
 			NotePilot(a.id, cmd == Cmd::kPilot ? a.ship : 0);
 			AddBusy(cmd, a.id, a.ship);
@@ -934,6 +957,7 @@ namespace Fleet
 		if (a_map) return a_ship.home ? std::vector<int>{} : std::vector<int>{ 0, 1, 3 };
 		// 6 out of the active fleet, 7 into it
 		if (a_ship.home) return { 5 };
+		if (a_ship.waiting) return { 5, 6 };
 		return a_ship.fleet ? std::vector<int>{ 5, 0, 1, 6 } : std::vector<int>{ 5, 7 };
 	}
 
@@ -1033,7 +1057,11 @@ namespace Fleet
 				return 1;
 			}
 			m_pending = a_ship.id;
-			if (kind == 6)
+			if (kind == 6 && a_ship.waiting)
+				m_host.Dialog("fleet_remove", T("Nicht mehr vormerken?", "No longer waiting?"),
+					a_ship.name + T(" wartet auf den Start ins All. Es bleibt dann außerhalb der Flotte.", " waits for the start into space. It then stays out of the fleet."),
+					T("Entfernen", "Remove"), T("Abbrechen", "Cancel"));
+			else if (kind == 6)
 				m_host.Dialog("fleet_remove", T("Aus der Flotte entfernen?", "Remove from the fleet?"),
 					a_ship.name + T(" verlässt die aktive Flotte. Die Crew bleibt dem Schiff zugeteilt, wartet aber auf deinem Heimatschiff, bis es wieder in der Flotte ist (so macht es Fleet Commander).",
 									" leaves the active fleet. The crew stays assigned to it but waits on your home ship until it is back in the fleet (Fleet Commander's way)."),
@@ -1048,7 +1076,9 @@ namespace Fleet
 				}
 				m_host.Dialog("fleet_add", T("Zur Flotte hinzufügen?", "Add to the fleet?"),
 					a_ship.name + T(" kommt in die aktive Flotte. Fleet Commander nimmt dabei die jetzige Crew vom Schiff.", " joins the active fleet. Fleet Commander takes the current crew off the ship.") +
-						(has ? T(" Danach setzt Fleet Link die Stammcrew wieder ein.", " Fleet Link then puts the regular crew back aboard.") : std::string()),
+						(has ? T(" Danach setzt Fleet Link die Stammcrew wieder ein.", " Fleet Link then puts the regular crew back aboard.") : std::string()) +
+						(m_space.inSpace ? std::string() : T(" Du bist am Boden: Das Schiff wird vorgemerkt und kommt erst nach dem Start ins All in die Flotte.",
+																" You are on the ground: the ship waits and joins the fleet once you are in space.")),
 					T("Hinzufügen", "Add"), T("Abbrechen", "Cancel"));
 			}
 			return 1;
@@ -1653,7 +1683,7 @@ namespace Fleet
 				const uint32_t id = m_summon;
 				m_summon = 0;
 				const ShipInfo* sh = Ship(id);
-				if (sh && sh->fleet && sh->distance < 0 && m_space.inSpace && m_config.Has(Cmd::kSummon)) {
+				if (sh && sh->fleet && !sh->waiting && sh->distance < 0 && m_space.inSpace && m_config.Has(Cmd::kSummon)) {
 					Config::Args a;
 					a.id = id;
 					for (const auto& h : m_ships)
@@ -1664,8 +1694,7 @@ namespace Fleet
 						m_summon = id;
 						m_host.SetTimer("summon_all", 5000, false);  // not around by then: the whole fleet
 					}
-				} else if (sh && sh->fleet && !m_space.inSpace)
-					AwaitSpace(sh->name);
+				}
 				return 0;
 			}
 			if (ev.target == "await_space") {
@@ -1685,9 +1714,29 @@ namespace Fleet
 				bool busy = m_summon || m_readd;
 				for (const auto& b : m_busy)
 					if (b.cmd == Cmd::kSummon || b.cmd == Cmd::kFleetAdd || b.cmd == Cmd::kFleetRemove) busy = true;
+				// ships waiting for the start: now into Fleet Commander's fleet, one at a time (its count is checked
+				// for each, the regulars go aboard, the pilot brings it)
+				for (const auto& s : m_ships)
+					if (s.waiting) {
+						if (busy || m_check.ship || m_restore) {
+							m_host.SetTimer("launch", 3000, false);
+							return 0;
+						}
+						const uint32_t id = s.id;
+						const std::string name = s.name;
+						m_member[id] = 0;  // FleetAdd sets it again, now for real
+						m_host.Log("queue: " + name + " into the fleet, now in space");
+						if (!FleetAdd(id)) {
+							m_member.erase(id);
+							SaveCharacter();
+						}
+						Refresh(true);
+						m_host.SetTimer("launch", 8000, false);
+						return 0;
+					}
 				std::vector<const ShipInfo*> left;
 				for (const auto& s : m_ships)
-					if (!s.home && s.fleet && s.pilot && s.distance < 0 && !m_launchTried.count(s.id)) left.push_back(&s);
+					if (!s.home && s.fleet && !s.waiting && s.pilot && s.distance < 0 && !m_launchTried.count(s.id)) left.push_back(&s);
 				if (left.empty()) return 0;
 				if (busy) {
 					m_host.SetTimer("launch", 5000, false);
@@ -1873,6 +1922,14 @@ namespace Fleet
 
 	bool App::FleetRemove(uint32_t a_ship)
 	{
+		// still waiting for space: Fleet Commander never had it
+		if (const auto it = m_member.find(a_ship); it != m_member.end() && it->second == 2) {
+			m_member[a_ship] = 0;
+			Stamp("member", a_ship);
+			SaveCharacter();
+			m_host.Log("queue: " + Hex8(a_ship) + " no longer waits for space");
+			return true;
+		}
 		Config::Args a;
 		a.id = a_ship;
 		// keep who flies and crews it, then take it out
@@ -1903,6 +1960,33 @@ namespace Fleet
 		a.id = a_ship;
 		// first time in the fleet with a crew aboard: that crew becomes its regulars, so it comes back
 		if (!m_regulars.count(a_ship)) CaptureRegulars(a_ship);
+		// on the ground: a ship Fleet Commander takes into its fleet there is never loaded around the player (0.1.62,
+		// 0.1.63: no summon, not even out of the fleet and back in, brought it), one taken in space comes at once. So
+		// on the ground it only waits; the start into space hands it over
+		if (!m_space.inSpace) {
+			if (!m_config.Has(Cmd::kFleetAdd)) return false;
+			float now = 0.0f, max = 0.0f;
+			if (m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", now) && m_host.GlobalValue("FC_GLOB_MaxShipsActiveFleet", max) && max >= 0.5f) {
+				int waiting = 0;
+				for (const auto& [id, v] : m_member)
+					if (v == 2 && id != a_ship) ++waiting;
+				if (now + float(waiting) >= max) {
+					const ShipInfo* sh = Ship(a_ship);
+					m_host.Dialog("info", T("Nicht hinzugefügt", "Not added"),
+						(sh ? sh->name : Hex8(a_ship)) + T(": Die aktive Flotte ist voll (", ": The active fleet is full (") + std::to_string(int(now) + waiting) + " / " +
+							std::to_string(int(max)) + T(", wartende Schiffe mitgezählt).", ", ships waiting for the start counted)."),
+						"OK", "");
+					return false;
+				}
+			}
+			m_member[a_ship] = 2;
+			Stamp("member", a_ship);
+			SaveCharacter();
+			const ShipInfo* sh = Ship(a_ship);
+			m_host.Log("queue: " + (sh ? sh->name : Hex8(a_ship)) + " waits for the start into space; Fleet Commander gets it there");
+			AwaitSpace(sh ? sh->name : Hex8(a_ship));
+			return true;
+		}
 		float      before = 0.0f;
 		const bool counted = m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", before);
 		if (!Run(Cmd::kFleetAdd, a)) return false;
@@ -1914,8 +1998,6 @@ namespace Fleet
 		m_member[a_ship] = 1;
 		Stamp("member", a_ship);
 		SaveCharacter();
-		if (!m_space.inSpace)
-			if (const ShipInfo* sh = Ship(a_ship)) AwaitSpace(sh->name);
 		// Fleet Commander takes the crew off first (its script runs on its own), then the regulars go back
 		if (m_regulars.count(a_ship)) {
 			m_restore = a_ship;
@@ -1984,7 +2066,7 @@ namespace Fleet
 	{
 		if (m_awaitSpace) return;
 		m_awaitSpace = true;
-		m_host.Log("launch: " + a_name + " joins the fleet on the ground; it is brought over once you are in space");
+		m_host.Log("launch: watching for the start into space (" + a_name + ")");
 		m_host.SetTimer("await_space", 3000, true);
 	}
 
@@ -2360,10 +2442,12 @@ namespace Fleet
 			const CrewMember* pilot = Member(sh->pilot);
 			std::string       sub = "Crew " + crewCount(*sh);
 			if (!sh->home) sub = (pilot ? T("Pilot: ", "Pilot: ") + pilot->name : T("Kein Pilot", "No pilot")) + kDot + sub;
-			if (!sh->fleet) sub += kDot + (sh->where.empty() ? T("nicht in der Flotte", "not in the fleet") : sh->where);
+			if (sh->waiting) sub += kDot + T("wartet auf Start", "waits for take-off");
+			else if (!sh->fleet) sub += kDot + (sh->where.empty() ? T("nicht in der Flotte", "not in the fleet") : sh->where);
 			else if (sh->distance >= 0) sub += kDot + Meters(sh->distance, de);
 			r.sub = sub;
-			if (!sh->home && sh->fleet && !sh->pilot) r.chip = T("KEIN PILOT", "NO PILOT"), r.chipColor = Ink::kYellow;
+			if (sh->waiting) r.chip = T("WARTET", "WAITING"), r.chipColor = Ink::kYellow;
+			else if (!sh->home && sh->fleet && !sh->pilot) r.chip = T("KEIN PILOT", "NO PILOT"), r.chipColor = Ink::kYellow;
 			else if (!sh->home && sh->fleet && DirectiveOf(sh->id) != Directive::kUnknown) {
 				const Directive d = DirectiveOf(sh->id);
 				r.chip = d == Directive::kNoRetreat ? "NO RETREAT" : d == Directive::kHullBreach ? "HULL" : "SHIELDS";
@@ -2383,7 +2467,7 @@ namespace Fleet
 			p.spin = SpinFor(0, sh.id);
 			if (p.spin >= 0) p.busyText = T("Wird übernommen …", "Taking effect …");
 			p.edge = sh.fleet ? Ink::kGreenLine : Ink::kGrey;
-			p.sub = sh.home ? T("Heimatschiff", "Home ship") : sh.fleet ? T("Begleitschiff", "Escort") : T("Nicht in der Flotte", "Not in the fleet");
+			p.sub = sh.home ? T("Heimatschiff", "Home ship") : sh.waiting ? T("Wartet auf den Start ins All", "Waits for the start into space") : sh.fleet ? T("Begleitschiff", "Escort") : T("Nicht in der Flotte", "Not in the fleet");
 			if (!sh.where.empty()) p.sub += kDot + sh.where;
 			p.hull = sh.hull;
 			p.shield = sh.shield;

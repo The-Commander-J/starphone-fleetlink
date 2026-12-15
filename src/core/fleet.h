@@ -95,6 +95,7 @@ namespace Fleet
 		std::string name;
 		bool        home = false;    // the player's home ship
 		bool        fleet = true;    // in the active fleet (Fleet Commander), the home ship always
+		bool        waiting = false; // taken into the fleet on the ground: Fleet Commander gets it once in space
 		int         crewMax = -1;    // crew stations (-1 unknown)
 		uint32_t    pilot = 0;       // the crew member flying it (home ship: the player, 0)
 		float       hull = -1, shield = -1;
