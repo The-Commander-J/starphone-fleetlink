@@ -707,7 +707,7 @@ namespace
 	// drift is a vote (a target ahead was drawn at the right, 0.1.54)
 	struct Axes
 	{
-		bool                                          rows = false;
+		bool                                          rows = true;  // as NiCamera reads its own: rotate[0] ahead
 		int                                           votesRows = 0, votesColumns = 0;
 		std::map<std::uint32_t, std::array<float, 3>> last;
 		const RE::TESObjectCELL*                      cell = nullptr;

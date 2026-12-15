@@ -1868,9 +1868,17 @@ namespace Fleet
 				}
 				if (done && b.age > 100) {
 					m_host.Log("busy: no change seen for " + std::string(CmdKey(b.cmd)) + " " + Hex8(b.crew) + " " + Hex8(b.ship));
-					if (const ShipInfo* sh = Ship(b.ship); sh && b.cmd == Cmd::kSummon)
+					if (const ShipInfo* sh = Ship(b.ship); sh && b.cmd == Cmd::kSummon) {
 						m_host.Log("  " + sh->name + ": where '" + sh->where + "', fleet " + std::to_string(sh->fleet) + ", distance " +
 								   std::to_string(sh->distance) + ", pilot " + Hex8(sh->pilot));
+						// the game keeps a ship taken into the fleet on the ground unloaded until the next grav jump
+						// (0.1.57-0.1.59: no way of showing it again loaded it; a jump did)
+						if (m_shown)
+							m_host.Dialog("info", T("Schiff kommt nicht", "Ship does not come"),
+								sh->name + T(" steht im Orbit bereit, wird vom Spiel aber noch nicht geladen. Nach deinem nächsten GRV-Sprung ist es dabei.",
+												 " is waiting in orbit, but the game does not load it yet. After your next grav jump it is with you."),
+								"OK", "");
+					}
 				}
 				return done;
 			});
