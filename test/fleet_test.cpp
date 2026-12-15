@@ -738,6 +738,58 @@ namespace
 		CHECK(!h.timers.count("readd_out") && h.dialogTag == "info");
 	}
 
+	// an escort taken into the fleet on the ground: nothing brings it there, so Fleet Link watches for the start
+	// into space and summons it then (0.1.62: it stayed behind)
+	void TestLaunchFromGround()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "launch";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		std::erase_if(h.space.contacts, [](const Contact& c) { return c.id == 0x200; });  // not around
+		h.space.inSpace = false;  // landed
+		App app(h);
+		app.Start();
+		Open(app);
+		Key(app, kRight);
+		Key(app, kEnter);
+		Key(app, kDown);   // Mantis Vanguard
+		Key(app, kEnter);
+		Key(app, kDown);
+		Key(app, kDown);
+		Key(app, kDown);   // remove
+		Key(app, kEnter);
+		Dialog(app, "fleet_remove", 0);
+		app.OnEvent({ kTimer, "restore", 0, 0, "" });
+		Key(app, kEnter);
+		Key(app, kDown);   // add
+		Key(app, kEnter);
+		Dialog(app, "fleet_add", 0);
+		CHECK(h.timers.count("await_space") && h.timers["await_space"] == 3000);
+		app.OnEvent({ kTimer, "restore", 0, 0, "" });
+		h.console.clear();
+		app.OnEvent({ kTimer, "summon", 0, 0, "" });  // on the ground: nothing to do yet
+		CHECK(h.console.empty());
+		h.timers.erase("launch");
+		app.OnEvent({ kTimer, "await_space", 0, 0, "" });  // still landed
+		CHECK(h.timers["await_space"] == 3000 && !h.timers.count("launch"));
+		h.space.inSpace = true;  // take-off
+		app.OnEvent({ kTimer, "await_space", 0, 0, "" });
+		CHECK(h.timers["await_space"] == 0);
+		CHECK(h.timers.count("launch") && h.timers["launch"] == 8000);
+		for (int i = 0; i < 40 && h.timers["busy"]; ++i) app.OnEvent({ kTimer, "busy", 0, 0, "" });
+		app.OnEvent({ kTimer, "launch", 0, 0, "" });
+		CHECK(h.timers.count("summon") && h.timers["summon"] == 300);
+		h.console.clear();
+		app.OnEvent({ kTimer, "summon", 0, 0, "" });
+		CHECK(!h.console.empty() && h.console[0] == "fl:arrive 00000200");
+		// one try per start: the fallback (out of the fleet and back in) takes it from here
+		h.timers.erase("summon");
+		app.OnEvent({ kTimer, "launch", 0, 0, "" });
+		CHECK(!h.timers.count("summon"));
+	}
+
 	// changes follow the save: one made later in the game than the loaded save is dropped; the first add keeps the crew
 	void TestSaveBinding()
 	{
@@ -922,6 +974,7 @@ int main(int argc, char** argv)
 	TestNoCharacter();
 	TestFleetCountWins();
 	TestSummonReadd();
+	TestLaunchFromGround();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }

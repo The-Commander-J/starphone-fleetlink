@@ -228,6 +228,7 @@ namespace Fleet
 		std::map<uint32_t, uint32_t> m_gameTarget;  // escort -> the target the game gives it (before the order wins)
 		std::set<uint32_t>           m_readdTried;  // ships taken out of the fleet and back in because they stayed unloaded
 		uint32_t                     m_readd = 0;
+		std::set<uint32_t>           m_launchTried;  // escorts brought over after the last start into space
 		int                          m_leftTile = 0;  // start page, landscape: the left tile last chosen (map 0, crew board 2)
 		std::map<uint32_t, int>      m_reengage;    // escort -> times the order was sent again after it broke off a fight
 		std::map<uint32_t, int>      m_engage;      // escort -> attack lines sent again while it ignores its order
@@ -267,8 +268,11 @@ namespace Fleet
 		uint32_t          m_summon = 0;  // the ship to bring over once it has a pilot
 		std::set<uint32_t> m_around;     // escorts around at the last look: one that turns up again gets engines, AI and crew
 		bool              m_aroundKnown = false;
+		bool              m_wasInSpace = false;
+		bool              m_awaitSpace = false;  // polling the ground for the start into space  // the last look: a change to space brings escorts left behind on the ground
 		uint32_t          m_settle = 0;  // the ship that just arrived: engines, AI and crew next
 		void                         RestoreRegulars();
+		void                         AwaitSpace(const std::string& a_name);  // from the ground: watch for the start into space
 		void                         CaptureRegulars(uint32_t a_ship);  // who is aboard now becomes its regular crew
 		// game time (GameDaysPassed) of each change Fleet Link keeps, "member:0000ABCD": after loading an older save the
 		// changes made later in the game are dropped, so the phone's character store follows the save

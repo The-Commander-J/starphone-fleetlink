@@ -269,6 +269,14 @@ namespace Fleet
 		SpaceView v;
 		if (!m_host.Space(m_config, m_settings.cargo, v)) v = SpaceView{};
 		m_space = std::move(v);
+		// from the ground into space: a ship taken into the fleet on the ground stays behind (0.1.62), and no pilot
+		// order or regular crew asks for it there, so a look a few seconds later brings what is missing
+		if (m_space.inSpace && !m_wasInSpace && m_charLoaded) {
+			m_readdTried.clear();  // a new start: the trick may be needed once more
+			m_launchTried.clear();
+			m_host.SetTimer("launch", 8000, false);
+		}
+		m_wasInSpace = m_space.inSpace;
 		if (a_ships) {
 			{
 				std::vector<uint32_t> known;
@@ -1656,7 +1664,41 @@ namespace Fleet
 						m_summon = id;
 						m_host.SetTimer("summon_all", 5000, false);  // not around by then: the whole fleet
 					}
+				} else if (sh && sh->fleet && !m_space.inSpace)
+					AwaitSpace(sh->name);
+				return 0;
+			}
+			if (ev.target == "await_space") {
+				// on the ground with an escort that waits for us: a cheap look every few seconds, also with the phone
+				// closed, until the ship is in space (RefreshLists then starts "launch")
+				RefreshLists(false);
+				if (m_space.inSpace || !m_charLoaded) {
+					m_awaitSpace = false;
+					m_host.SetTimer("await_space", 0, false);
 				}
+				return 0;
+			}
+			if (ev.target == "launch") {
+				// escorts with a pilot that did not come along: brought over one after the other
+				if (!m_space.inSpace || !m_config.Has(Cmd::kSummon)) return 0;
+				Refresh(true);
+				bool busy = m_summon || m_readd;
+				for (const auto& b : m_busy)
+					if (b.cmd == Cmd::kSummon || b.cmd == Cmd::kFleetAdd || b.cmd == Cmd::kFleetRemove) busy = true;
+				std::vector<const ShipInfo*> left;
+				for (const auto& s : m_ships)
+					if (!s.home && s.fleet && s.pilot && s.distance < 0 && !m_launchTried.count(s.id)) left.push_back(&s);
+				if (left.empty()) return 0;
+				if (busy) {
+					m_host.SetTimer("launch", 5000, false);
+					return 0;
+				}
+				const ShipInfo* sh = left.front();
+				m_launchTried.insert(sh->id);
+				m_host.Log("launch: " + sh->name + " is in the fleet but not around; bringing it over");
+				m_summon = sh->id;
+				m_host.SetTimer("summon", 300, false);
+				if (left.size() > 1) m_host.SetTimer("launch", 20000, false);
 				return 0;
 			}
 			if (ev.target == "readd_out") {
@@ -1872,6 +1914,8 @@ namespace Fleet
 		m_member[a_ship] = 1;
 		Stamp("member", a_ship);
 		SaveCharacter();
+		if (!m_space.inSpace)
+			if (const ShipInfo* sh = Ship(a_ship)) AwaitSpace(sh->name);
 		// Fleet Commander takes the crew off first (its script runs on its own), then the regulars go back
 		if (m_regulars.count(a_ship)) {
 			m_restore = a_ship;
@@ -1936,6 +1980,14 @@ namespace Fleet
 		if (m_shown) Redraw();
 	}
 
+	void App::AwaitSpace(const std::string& a_name)
+	{
+		if (m_awaitSpace) return;
+		m_awaitSpace = true;
+		m_host.Log("launch: " + a_name + " joins the fleet on the ground; it is brought over once you are in space");
+		m_host.SetTimer("await_space", 3000, true);
+	}
+
 	void App::NotePilot(uint32_t a_crew, uint32_t a_ship)
 	{
 		bool changed = false;
@@ -1991,6 +2043,11 @@ namespace Fleet
 		m_reengage.clear();
 		m_readdTried.clear();
 		m_readd = 0;
+		m_launchTried.clear();
+		m_wasInSpace = false;
+		m_awaitSpace = false;
+		m_host.SetTimer("launch", 0, false);
+		m_host.SetTimer("await_space", 0, false);
 		m_hostile.clear();
 		m_fought.clear();
 		m_menu.open = false;
