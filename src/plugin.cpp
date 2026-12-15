@@ -362,16 +362,6 @@ namespace
 		// where the type keeps its functions is not known for this game version: the type's own block, and every block
 		// it points to (two levels), searched for a function object that names itself
 		const auto* self = reinterpret_cast<const std::uint8_t*>(type.get());
-		{
-			std::string dump;
-			for (std::size_t off = 0; off < 0x80; off += 8) {
-				std::uintptr_t q = 0;
-				auto           peek = [&]() { q = *reinterpret_cast<const std::uintptr_t*>(self + off); };
-				Quiet(peek);
-				dump += std::format(" {:X}", q);
-			}
-			REX::INFO("combat script: type {} at {:X}:{}", a_type, reinterpret_cast<std::uintptr_t>(self), dump);
-		}
 		auto isFunction = [&](std::uintptr_t q) -> bool {
 			if (q < 0x10000 || q > 0x7FFFFFFFFFFF || (q & 7)) return false;
 			bool hit = false;
@@ -394,7 +384,6 @@ namespace
 				if (!Quiet(peek)) break;  // past what can be read
 				if (isFunction(q)) {
 					auto* f = reinterpret_cast<RE::BSScript::NF_util::NativeFunctionBase*>(q);
-					REX::INFO("combat script: {}.{} found at depth {} +{:X} ({:X}), native {}", a_type, a_name, a_depth, off, q, f->GetIsNative() ? 1 : 0);
 					return f->GetIsNative() ? f : nullptr;
 				}
 				if (a_depth < 2 && q >= 0x10000 && q <= 0x7FFFFFFFFFFF && !(q & 7) && !InGame(q))
@@ -403,7 +392,6 @@ namespace
 			return nullptr;
 		};
 		if (auto* f = search(self, 0x100, 0)) return f;
-		REX::INFO("combat script: searched {} blocks", seen.size());
 		REX::INFO("combat script: {}.{} not found", a_type, a_name);
 		return nullptr;
 	}
@@ -549,54 +537,26 @@ namespace
 		return out;
 	}
 
-	// a summon: the ship's state before, and after the jump; a ship still hidden then is shown (a ship taken into
-	// the fleet on the ground did not appear in space, 0.1.51)
+	// a summon: the ship's state before and after the jump; a ship still hidden then is shown with its AI on (a ship
+	// taken into the fleet on the ground did not appear in space, 0.1.51)
 	void Arrive(std::uint32_t a_ship)
 	{
 		REX::INFO("arrive: {:08X} before the jump: {}", a_ship, ShipState(a_ship));
 		std::thread([a_ship]() {
 			const auto id = std::format("{:08X}", a_ship);
-			for (const int ms : { 2500, 4000, 4000 }) {
-				std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-				bool        dis = false, landed = false, loaded = false;
-				std::string state;
-				{
-					std::lock_guard lk(g_lock);
-					state = ShipState(a_ship, &dis, &landed, &loaded);
-				}
-				REX::INFO("arrive: {} after {} ms more: {}", id, ms, state);
-				if (loaded && !dis) return;
-				if (dis) {
-					REX::INFO("arrive: {} still hidden; shown with its AI on", id);
-					RunConsole(id + ".cf \"ObjectReference.Enable\" 0");
-				} else {
-					// shown but not loaded: after a fast travel the ship stood in the orbit's cell without its 3D
-					// (0.1.56/57); each try another way, so the log shows which one loads it: 1 hidden, near us, shown by
-					// grav jump; 2 the console's own disable / enable; 3 hidden, near us, shown plainly
-					static int tryNo = 0;
-					const int  way = tryNo++ % 3;
-					REX::INFO("arrive: {} shown but not loaded; way {}", id, way + 1);
-					std::uint32_t home = 0;
-					{
-						std::lock_guard lk(g_lock);
-						auto* player = RE::PlayerCharacter::GetSingleton();
-						if (auto* own = player ? player->GetSpaceship() : nullptr) home = own->GetFormID();
-					}
-					if (way == 1) {
-						RunConsole(id + ".disable");
-						std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-						RunConsole(id + ".enable");
-					} else {
-						RunConsole(id + ".cf \"ObjectReference.Disable\" 0");
-						std::this_thread::sleep_for(std::chrono::milliseconds(1500));
-						if (home) RunConsole(std::format("{}.cf \"ObjectReference.MoveNear\" {:08X} 2 1 2", id, home));
-						std::this_thread::sleep_for(std::chrono::milliseconds(500));
-						RunConsole(id + (way == 0 ? ".cf \"SpaceshipReference.EnableWithGravJumpNoWait\"" : ".cf \"ObjectReference.Enable\" 0"));
-					}
-				}
-				RunConsole(id + ".cf \"SpaceshipReference.EnableAI\" 1 0");
-				RunConsole(id + ".cf \"SpaceshipReference.EvaluatePackage\" 1");
+			std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+			bool        dis = false, landed = false, loaded = false;
+			std::string state;
+			{
+				std::lock_guard lk(g_lock);
+				state = ShipState(a_ship, &dis, &landed, &loaded);
 			}
+			REX::INFO("arrive: {} after 2500 ms: {}", id, state);
+			if (!dis) return;
+			REX::INFO("arrive: {} still hidden; shown with its AI on", id);
+			RunConsole(id + ".cf \"ObjectReference.Enable\" 0");
+			RunConsole(id + ".cf \"SpaceshipReference.EnableAI\" 1 0");
+			RunConsole(id + ".cf \"SpaceshipReference.EvaluatePackage\" 1");
 		}).detach();
 	}
 
@@ -670,35 +630,6 @@ namespace
 			sc.done.swap(sc.building);
 			sc.building.clear();
 			sc.at = 0;
-			REX::INFO("map: cell {:08X}: {} references in it or ships anywhere (from the form table)", a_cell->GetFormID(), sc.done.size());
-			// for the log: where the ships are
-			auto* player = RE::PlayerCharacter::GetSingleton();
-			auto* own = player ? player->GetSpaceship() : nullptr;
-			int   n = 0;
-			if (own) {
-				const auto o = own->GetPosition();
-				REX::INFO("  own ship loaded {} at {:.0f} {:.0f} {:.0f}", int(Loaded(own)), o.x, o.y, o.z);
-			}
-			// the loaded ones first: those are the ones around
-			std::stable_partition(sc.done.begin(), sc.done.end(), [](std::uint32_t a_id) {
-				auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id);
-				return r && Loaded(r);
-			});
-			for (const auto id : sc.done) {
-				auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
-				if (!r || !own || n >= 40) continue;
-				auto line = [&]() {
-					const auto  a = r->GetPosition(), b = own->GetPosition();
-					const float d = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
-					float       p3[3]{}, o3[3]{};
-					const bool  has3d = World3D(r, p3, nullptr) && World3D(own, o3, nullptr);
-					const float d3 = has3d ? std::sqrt((p3[0] - o3[0]) * (p3[0] - o3[0]) + (p3[1] - o3[1]) * (p3[1] - o3[1]) + (p3[2] - o3[2]) * (p3[2] - o3[2])) : -1.0f;
-					REX::INFO("  {:08X} '{}' cell {:08X} {:.0f} m in space {} disabled {} loaded {} at {:.0f} {:.0f} {:.0f} | 3D {:.0f} {:.0f} {:.0f}, {:.0f} away", id, RefName(r),
-						r->parentCell ? r->parentCell->GetFormID() : 0, d, int(r->IsInSpace(false)), int(r->IsDisabled()), int(Loaded(r)), a.x, a.y, a.z,
-						p3[0], p3[1], p3[2], d3);
-				};
-				if (Guard("ship log", id, line)) ++n;
-			}
 		}
 	}
 
@@ -795,15 +726,6 @@ namespace
 		const auto angle = ship->GetAngle();
 		float      o3[3]{}, rot[9]{};
 		const bool own3d = World3D(ship, o3, rot);
-		{
-			static int logged = 0;
-			if (logged < 3) {
-				++logged;
-				REX::INFO("map: own ship at {:.0f} {:.0f} {:.0f} (reference) / {:.0f} {:.0f} {:.0f} (3D{}), angle {:.2f} {:.2f} {:.2f}, axes {:.2f} {:.2f} {:.2f} | {:.2f} {:.2f} {:.2f} | {:.2f} {:.2f} {:.2f}",
-					origin.x, origin.y, origin.z, o3[0], o3[1], o3[2], own3d ? "" : ", none", angle.x, angle.y, angle.z,
-					rot[0], rot[3], rot[6], rot[1], rot[4], rot[7], rot[2], rot[5], rot[8]);
-			}
-		}
 		static std::set<std::uint32_t> loggedTypes;
 
 		// what is around: the references of the cell from the form table, plus the ships of the actors the game runs
@@ -831,10 +753,8 @@ namespace
 			}
 		if (own3d) CheckAxes(refs, ship, o3, rot);
 		const bool rows = g_axes.rows;
-		static int breadcrumbs = 80;  // the first references in space go to the log, so a crash shows where
 		for (RE::TESObjectREFR* r : refs) {
 			const std::uint32_t rid = r->GetFormID();
-			if (breadcrumbs > 0) --breadcrumbs, REX::INFO("map: reading {:08X}", rid);
 			Fleet::Contact c;
 			bool           keep = false;
 			auto           body = [&]() {
@@ -996,18 +916,6 @@ namespace
 		if (logged != a_out.contacts.size()) {
 			logged = a_out.contacts.size();
 			REX::INFO("map: {} contacts around {:08X} ({})", a_out.contacts.size(), g_home, a_out.where);
-		}
-		// whether they move: the three nearest, about every 5 s for the first 2 minutes
-		static int moves = 0;
-		if (++moves % 25 == 0 && moves <= 25 * 24) {
-			std::vector<const Fleet::Contact*> near;
-			for (const auto& c : a_out.contacts)
-				if (c.id != g_home) near.push_back(&c);
-			std::sort(near.begin(), near.end(), [](auto* a, auto* b) { return a->Distance() < b->Distance(); });
-			std::string line;
-			for (std::size_t i = 0; i < near.size() && i < 3; ++i)
-				line += std::format(" | {:08X} {:.0f} {:.0f} {:.0f}", near[i]->id, near[i]->x, near[i]->y, near[i]->z);
-			REX::INFO("map: nearest{}", line.empty() ? std::string(" none") : line);
 		}
 		return true;
 	}

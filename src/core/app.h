@@ -226,8 +226,6 @@ namespace Fleet
 		std::map<uint32_t, int>      m_hold;      // ship -> tick until which its regulars show aboard (Fleet Commander takes them off and back)
 		std::map<uint32_t, uint32_t> m_orders;   // escort -> the ship it was ordered to attack (the game does not tell)
 		std::map<uint32_t, uint32_t> m_gameTarget;  // escort -> the target the game gives it (before the order wins)
-		std::set<uint32_t>           m_readdTried;  // ships taken out of the fleet and back in because they stayed unloaded
-		uint32_t                     m_readd = 0;
 		std::set<uint32_t>           m_launchTried;  // escorts brought over after the last start into space
 		int                          m_leftTile = 0;  // start page, landscape: the left tile last chosen (map 0, crew board 2)
 		std::map<uint32_t, int>      m_reengage;    // escort -> times the order was sent again after it broke off a fight

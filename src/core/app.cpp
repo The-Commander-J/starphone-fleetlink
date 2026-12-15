@@ -277,7 +277,6 @@ namespace Fleet
 		// from the ground into space: a ship taken into the fleet on the ground stays behind (0.1.62), and no pilot
 		// order or regular crew asks for it there, so a look a few seconds later brings what is missing
 		if (m_space.inSpace && !m_wasInSpace && m_charLoaded) {
-			m_readdTried.clear();  // a new start: the trick may be needed once more
 			m_launchTried.clear();
 			bool queued = false;
 			for (const auto& [id, v] : m_member)
@@ -1711,7 +1710,7 @@ namespace Fleet
 				// escorts with a pilot that did not come along: brought over one after the other
 				if (!m_space.inSpace || !m_config.Has(Cmd::kSummon)) return 0;
 				Refresh(true);
-				bool busy = m_summon || m_readd;
+				bool busy = m_summon != 0;
 				for (const auto& b : m_busy)
 					if (b.cmd == Cmd::kSummon || b.cmd == Cmd::kFleetAdd || b.cmd == Cmd::kFleetRemove) busy = true;
 				// ships waiting for the start: now into Fleet Commander's fleet, one at a time (its count is checked
@@ -1748,26 +1747,6 @@ namespace Fleet
 				m_summon = sh->id;
 				m_host.SetTimer("summon", 300, false);
 				if (left.size() > 1) m_host.SetTimer("launch", 20000, false);
-				return 0;
-			}
-			if (ev.target == "readd_out") {
-				if (m_readd && FleetRemove(m_readd)) m_host.SetTimer("readd", 6000, false);
-				else m_readd = 0;
-				Refresh(true);
-				return 0;
-			}
-			if (ev.target == "readd") {
-				const uint32_t id = m_readd;
-				m_readd = 0;
-				Refresh(true);
-				const ShipInfo* sh = Ship(id);
-				// back in: the regulars go aboard and the pilot brings it (RestoreRegulars summons it)
-				if (sh && !sh->fleet && m_space.inSpace) {
-					m_host.Log("summon: " + sh->name + " out of the fleet (where '" + sh->where + "'); back in");
-					FleetAdd(id);
-					Refresh(true);
-				} else if (sh)
-					m_host.Log("summon: " + sh->name + " still in the fleet or not in space; not taken back in");
 				return 0;
 			}
 			if (ev.target == "settle") {
@@ -2050,25 +2029,9 @@ namespace Fleet
 				}
 				if (done && b.age > 100) {
 					m_host.Log("busy: no change seen for " + std::string(CmdKey(b.cmd)) + " " + Hex8(b.crew) + " " + Hex8(b.ship));
-					if (const ShipInfo* sh = Ship(b.ship); sh && b.cmd == Cmd::kSummon) {
+					if (const ShipInfo* sh = Ship(b.ship); sh && b.cmd == Cmd::kSummon)
 						m_host.Log("  " + sh->name + ": where '" + sh->where + "', fleet " + std::to_string(sh->fleet) + ", distance " +
 								   std::to_string(sh->distance) + ", pilot " + Hex8(sh->pilot));
-						// the game keeps a ship taken into the fleet on the ground unloaded until the next grav jump
-						// (0.1.57-0.1.59: no way of showing it again loaded it; a jump did). A ship out of the fleet is
-						// stored by Fleet Commander, and one taken from there into the fleet in space came at once
-						// (0.1.60): so out of the fleet and back in, once for each ship
-						if (sh->fleet && sh->distance < 0 && m_space.inSpace && !m_readdTried.count(sh->id) && m_config.Has(Cmd::kFleetRemove) &&
-							m_config.Has(Cmd::kFleetAdd)) {
-							m_readdTried.insert(sh->id);
-							m_readd = sh->id;
-							m_host.Log("summon: " + sh->name + " not loaded; out of the fleet and back in, as a stored ship comes");
-							m_host.SetTimer("readd_out", 300, false);  // not here: this runs through the busy list
-						} else if (m_shown)
-							m_host.Dialog("info", T("Schiff kommt nicht", "Ship does not come"),
-								sh->name + T(" steht im Orbit bereit, wird vom Spiel aber noch nicht geladen. Nach deinem nächsten GRV-Sprung ist es dabei.",
-												 " is waiting in orbit, but the game does not load it yet. After your next grav jump it is with you."),
-								"OK", "");
-					}
 				}
 				return done;
 			});
@@ -2138,8 +2101,6 @@ namespace Fleet
 		m_gameTarget.clear();
 		m_engage.clear();
 		m_reengage.clear();
-		m_readdTried.clear();
-		m_readd = 0;
 		m_launchTried.clear();
 		m_wasInSpace = false;
 		m_awaitSpace = false;
