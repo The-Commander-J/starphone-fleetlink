@@ -248,6 +248,8 @@ namespace Fleet
 			uint32_t ship = 0;
 			float    before = 0.0f;
 			bool     add = false;
+			bool     restore = false;  // the regulars go back once Fleet Commander has done it
+			int      tries = 0;
 		} m_check;
 		void CheckFleetChange();
 		// a command is on its way: the game (Fleet Commander's scripts) needs a moment; the cards, columns and rows

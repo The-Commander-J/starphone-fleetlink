@@ -669,7 +669,10 @@ namespace
 		CHECK(h.dialogTag == "fleet_add");
 		Dialog(app, "fleet_add", 0);
 		CHECK(h.timers.count("fleetcheck") && h.timers["fleetcheck"] == 2000);
+		// Fleet Commander's script may take a while: about 30 s before it counts as refused
 		app.OnEvent({ kTimer, "fleetcheck", 0, 0, "" });
+		CHECK(h.dialogTag != "info");
+		for (int i = 0; i < 20 && h.dialogTag != "info"; ++i) app.OnEvent({ kTimer, "fleetcheck", 0, 0, "" });
 		CHECK(h.dialogTag == "info" && h.dialogText.find("Raumschiffkommando") != std::string::npos);
 		// crew seen once stays known, so a dismissed one (on no list) is still asked for
 		h.crew.erase(h.crew.begin());
@@ -680,6 +683,51 @@ namespace
 		const auto stored = nlohmann::json::parse(h.store[kCharacter]["fleet"], nullptr, false);
 		// the refused add took Fleet Link's own entry away: what the game says counts again
 		CHECK(stored.is_object() && !stored["member"].contains("00000200"));
+	}
+
+	// Fleet Commander takes a ship late (after a start: about 20 s, 0.1.64): still in the fleet, and the regulars go
+	// back only then
+	void TestLateFleetAdd()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "lateadd";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		App app(h);
+		app.Start();
+		Open(app);
+		Key(app, kRight);
+		Key(app, kEnter);
+		Key(app, kDown);   // Mantis Vanguard
+		Key(app, kEnter);
+		Key(app, kDown);
+		Key(app, kDown);
+		Key(app, kDown);   // remove
+		Key(app, kEnter);
+		h.globals["FC_GLOB_NumShipsActiveFleet"] = 2;
+		Dialog(app, "fleet_remove", 0);
+		h.globals["FC_GLOB_NumShipsActiveFleet"] = 1;
+		app.OnEvent({ kTimer, "fleetcheck", 0, 0, "" });
+		app.OnEvent({ kTimer, "restore", 0, 0, "" });
+		Key(app, kEnter);
+		Key(app, kDown);   // add
+		Key(app, kEnter);
+		h.timers.erase("restore");
+		Dialog(app, "fleet_add", 0);
+		CHECK(!h.timers.count("restore"));  // not before Fleet Commander has it
+		for (int i = 0; i < 8; ++i) app.OnEvent({ kTimer, "fleetcheck", 0, 0, "" });
+		CHECK(h.timers["fleetcheck"] == 2000 && !h.timers.count("restore"));
+		h.globals["FC_GLOB_NumShipsActiveFleet"] = 2;
+		h.dialogTag.clear();
+		app.OnEvent({ kTimer, "fleetcheck", 0, 0, "" });
+		CHECK(h.dialogTag.empty());
+		CHECK(h.timers.count("restore") && h.timers["restore"] == 2500);
+		h.console.clear();
+		app.OnEvent({ kTimer, "restore", 0, 0, "" });
+		CHECK(!h.console.empty() && h.console.back() == "cqf 01000806 \"FC_Script_FleetManager.AssignPilot\" 00000010 00000200");
+		const auto stored = nlohmann::json::parse(h.store[kCharacter]["fleet"], nullptr, false);
+		CHECK(stored.is_object() && stored["member"].contains("00000200"));
 	}
 
 	// a summoned escort the game shows but never loads (taken into the fleet on the ground): out of the fleet and back
@@ -1015,6 +1063,7 @@ int main(int argc, char** argv)
 	TestLongCrew();
 	TestNoCharacter();
 	TestFleetCountWins();
+	TestLateFleetAdd();
 	TestSummonReadd();
 	TestLaunchFromGround();
 	TestQueueRemove();

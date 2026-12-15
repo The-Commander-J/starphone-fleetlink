@@ -1876,13 +1876,25 @@ namespace Fleet
 
 	void App::CheckFleetChange()
 	{
-		const FleetCheck c = m_check;
+		FleetCheck c = m_check;
 		m_check = {};
 		float now = 0.0f, max = 0.0f;
 		if (!c.ship || !m_host.GlobalValue("FC_GLOB_NumShipsActiveFleet", now)) return;
 		// taken out while Fleet Commander counts none: it was not in its fleet anyway
 		const bool done = c.add ? now > c.before + 0.5f : now < c.before - 0.5f || now < 0.5f;
-		if (done) return;
+		if (done) {
+			if (c.tries) m_host.Log("fleet: Fleet Commander took " + Hex8(c.ship) + " after about " + std::to_string(2 * (c.tries + 1)) + " s");
+			// now its script has taken the crew off: the regulars go back
+			if (c.restore && m_restore == c.ship) m_host.SetTimer("restore", 2500, false);
+			return;
+		}
+		// Fleet Commander's script can take a while, right after a start or a fast travel about 20 s (0.1.64): about
+		// 30 s before it counts as not done
+		if (++c.tries < 15) {
+			m_check = c;
+			m_host.SetTimer("fleetcheck", 2000, false);
+			return;
+		}
 		// Fleet Commander did not take it: show what the game has, not what was asked
 		m_member.erase(c.ship);
 		m_time.erase("member:" + Hex8(c.ship));
@@ -1943,10 +1955,12 @@ namespace Fleet
 		}
 		CaptureRegulars(a_ship);
 		// Fleet Commander takes the crew off (UnassignAllCrewFromShip); the crew stays with the ship, so it goes back aboard
+		// once Fleet Commander has done it
 		if (m_regulars.count(a_ship)) {
 			m_restore = a_ship;
-			m_hold[a_ship] = m_ticks + 15;
-			m_host.SetTimer("restore", 2500, false);
+			m_hold[a_ship] = m_ticks + 45;
+			if (counted) m_check.restore = true;
+			else m_host.SetTimer("restore", 2500, false);
 		}
 		m_member[a_ship] = 0;
 		Stamp("member", a_ship);
@@ -2001,8 +2015,9 @@ namespace Fleet
 		// Fleet Commander takes the crew off first (its script runs on its own), then the regulars go back
 		if (m_regulars.count(a_ship)) {
 			m_restore = a_ship;
-			m_hold[a_ship] = m_ticks + 15;
-			m_host.SetTimer("restore", 2500, false);
+			m_hold[a_ship] = m_ticks + 45;
+			if (counted) m_check.restore = true;
+			else m_host.SetTimer("restore", 2500, false);
 		}
 		return true;
 	}
