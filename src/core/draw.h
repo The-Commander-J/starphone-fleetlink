@@ -21,6 +21,20 @@ namespace Fleet
 			kPlanet{ 201, 206, 214 };
 	}
 
+	// the contacts on the map: brighter and further apart than the page's colours, as the game's light, shadow and
+	// reflections on the phone dull them (green and blue ran together next to the turquoise disc, 0.1.68): ours lime, neutral pale white, hostile red
+#ifndef FL_RADAR_FRIEND
+#	define FL_RADAR_FRIEND 140, 255, 60
+#	define FL_RADAR_NEUTRAL 225, 215, 255
+#	define FL_RADAR_FOE 255, 40, 40
+#	define FL_RADAR_HALO 0.55f
+#endif
+	namespace Radar
+	{
+		inline constexpr Rgb   kFriend{ FL_RADAR_FRIEND }, kNeutral{ FL_RADAR_NEUTRAL }, kFoe{ FL_RADAR_FOE };
+		inline constexpr float kHalo = FL_RADAR_HALO;  // a dark disc behind each symbol
+	}
+
 	enum class Glyph { kNone, kInventory, kFleet, kShip, kWarn };
 
 	struct Button

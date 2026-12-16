@@ -49,9 +49,9 @@ namespace Fleet
 			if (a_c.kind == Kind::kCargo) return Rgb{ 236, 236, 230 };
 			switch (a_c.side) {
 			case Side::kPlayer:
-			case Side::kFleet: return Ink::kGreen;
-			case Side::kEnemy: return Ink::kRed;
-			default: return Ink::kBlue;
+			case Side::kFleet: return Radar::kFriend;
+			case Side::kEnemy: return Radar::kFoe;
+			default: return Radar::kNeutral;
 			}
 		}
 
@@ -2182,14 +2182,14 @@ namespace Fleet
 			}
 			if (m_space.inSpace) {
 				t.count = std::to_string(enemies + fleet + neutral + stations + cargo) + T(" Kontakte", " contacts");
-				if (enemies) t.lines.push_back({ std::to_string(enemies) + T(" Feinde", " hostile"), "", Ink::kRed });
-				t.lines.push_back({ std::to_string(fleet) + T(" Begleitschiffe", " escorts"), "", Ink::kGreen });
-				if (neutral + stations) t.lines.push_back({ std::to_string(neutral + stations) + T(" Neutrale", " neutral"), "", Ink::kBlue });
+				if (enemies) t.lines.push_back({ std::to_string(enemies) + T(" Feinde", " hostile"), "", Radar::kFoe });
+				t.lines.push_back({ std::to_string(fleet) + T(" Begleitschiffe", " escorts"), "", Radar::kFriend });
+				if (neutral + stations) t.lines.push_back({ std::to_string(neutral + stations) + T(" Neutrale", " neutral"), "", Radar::kNeutral });
 				if (cargo && t.lines.size() < 3) t.lines.push_back({ std::to_string(cargo) + T(" Fracht", " cargo"), "", Rgb{ 236, 236, 230 } });
-				if (enemies) t.badges.push_back({ 0, Ink::kRed, std::to_string(enemies) });
-				t.badges.push_back({ 0, Ink::kGreen, std::to_string(fleet) });
-				if (neutral) t.badges.push_back({ 0, Ink::kBlue, std::to_string(neutral) });
-				if (stations) t.badges.push_back({ 1, Ink::kBlue, std::to_string(stations) });
+				if (enemies) t.badges.push_back({ 0, Radar::kFoe, std::to_string(enemies) });
+				t.badges.push_back({ 0, Radar::kFriend, std::to_string(fleet) });
+				if (neutral) t.badges.push_back({ 0, Radar::kNeutral, std::to_string(neutral) });
+				if (stations) t.badges.push_back({ 1, Radar::kNeutral, std::to_string(stations) });
 				if (cargo) t.badges.push_back({ 2, Rgb{ 236, 236, 230 }, std::to_string(cargo) });
 			}
 			s.tiles.push_back(t);

@@ -728,7 +728,7 @@ namespace Fleet
 			std::sort(pts.begin(), pts.end(), [](const P& a1, const P& b1) { return a1.fy < b1.fy; });
 			auto color = [](const MapContact& k) {
 				if (k.kind == Kind::kCargo) return kInk;
-				return k.side == Side::kFleet ? kGreen : k.side == Side::kEnemy ? kRed : kBlue;
+				return k.side == Side::kFleet ? Radar::kFriend : k.side == Side::kEnemy ? Radar::kFoe : Radar::kNeutral;
 			};
 			for (const auto& p : pts) {
 				const Rgb col = color(*p.k);
@@ -738,6 +738,7 @@ namespace Fleet
 			for (const auto& p : pts) {
 				const Rgb  col = Mix(kPanelBg, color(*p.k), a);
 				const bool above = p.k->z >= -20;
+				if (Radar::kHalo > 0) FillEllipse(c, p.fx, p.ty, 6.5f * s, 6.5f * s, Rgb{ 5, 8, 12 }, Radar::kHalo * a);
 				if (p.k->kind == Kind::kStation) Square(c, p.fx, p.ty, 5 * s, col, above);
 				else if (p.k->kind == Kind::kCargo) Diamond(c, p.fx, p.ty, 4.5f * s, col, false);
 				else Triangle(c, p.fx, p.ty, 5.5f * s, col, above);
@@ -1110,9 +1111,9 @@ namespace Fleet
 			if (k.kind == Kind::kCargo) return kInk;
 			switch (k.side) {
 			case Side::kPlayer:
-			case Side::kFleet: return kGreen;
-			case Side::kEnemy: return kRed;
-			default: return kBlue;
+			case Side::kFleet: return Radar::kFriend;
+			case Side::kEnemy: return Radar::kFoe;
+			default: return Radar::kNeutral;
 			}
 		};
 		struct P
@@ -1171,7 +1172,7 @@ namespace Fleet
 			if (!t) continue;
 			const bool  ours = p.k->side == Side::kFleet || p.k->side == Side::kPlayer;
 			if (p.k->side == Side::kPlayer) continue;
-			const Rgb   col = ours ? kGreen : kRed;
+			const Rgb   col = ours ? Radar::kFriend : Radar::kFoe;
 			const float dx = t->fx - p.fx, dy = t->ty - p.ty, d = std::max(1.0f, std::hypot(dx, dy));
 			const float ux = dx / d, uy = dy / d;
 			const float x0 = p.fx + ux * 8 * s, y0 = p.ty + uy * 8 * s, x1 = t->fx - ux * 11 * s, y1 = t->ty - uy * 11 * s;
@@ -1183,6 +1184,7 @@ namespace Fleet
 			const MapContact& k = *p.k;
 			const Rgb         col = color(k);
 			const bool        above = k.z >= -20;
+			if (Radar::kHalo > 0 && k.kind != Kind::kPlanet && k.side != Side::kPlayer) FillEllipse(c, p.fx, p.ty, 9 * s, 9 * s, Rgb{ 5, 8, 12 }, Radar::kHalo);
 			switch (k.kind) {
 			case Kind::kPlanet: Planet(c, p.fx, p.ty, 9 * s); break;
 			case Kind::kStation: Square(c, p.fx, p.ty, 6 * s, col, above); break;
@@ -1209,7 +1211,7 @@ namespace Fleet
 		}
 		// the selection brackets
 		if (const P* p = find(v.sel)) {
-			const Rgb   col = p->k->side == Side::kEnemy ? kRed : p->k->kind == Kind::kCargo ? kPlanet : kInk;
+			const Rgb   col = p->k->side == Side::kEnemy ? Radar::kFoe : p->k->kind == Kind::kCargo ? kPlanet : kInk;
 			const float r = 13 * s, l = 5 * s, w = 2 * s;
 			const float x0 = p->fx - r, x1 = p->fx + r, y0 = p->ty - r, y1 = p->ty + r * 0.85f;
 			for (auto [cx, cy, dx, dy] : { std::tuple{ x0, y0, 1.f, 1.f }, std::tuple{ x1, y0, -1.f, 1.f }, std::tuple{ x0, y1, 1.f, -1.f }, std::tuple{ x1, y1, -1.f, -1.f } }) {
