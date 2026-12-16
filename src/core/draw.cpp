@@ -747,7 +747,6 @@ namespace Fleet
 			for (const auto& p : pts) {
 				const Rgb  col = Mix(kPanelBg, color(*p.k), a);
 				const bool above = p.k->z >= -20;
-				if (Radar::kHalo > 0) FillEllipse(c, p.fx, p.ty, 6.5f * s, 6.5f * s, Rgb{ 5, 8, 12 }, Radar::kHalo * a);
 				if (p.k->kind == Kind::kStation) Square(c, p.fx, p.ty, 5 * s, col, above);
 				else if (p.k->kind == Kind::kCargo) Diamond(c, p.fx, p.ty, 4.5f * s, col, false);
 				else Triangle(c, p.fx, p.ty, 5.5f * s, col, above);
@@ -1193,7 +1192,6 @@ namespace Fleet
 			const MapContact& k = *p.k;
 			const Rgb         col = color(k);
 			const bool        above = k.z >= -20;
-			if (Radar::kHalo > 0 && k.kind != Kind::kPlanet && k.side != Side::kPlayer) FillEllipse(c, p.fx, p.ty, 9 * s, 9 * s, Rgb{ 5, 8, 12 }, Radar::kHalo);
 			switch (k.kind) {
 			case Kind::kPlanet: Planet(c, p.fx, p.ty, 9 * s); break;
 			case Kind::kStation: Square(c, p.fx, p.ty, 6 * s, col, above); break;

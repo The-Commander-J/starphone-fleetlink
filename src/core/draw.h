@@ -27,12 +27,10 @@ namespace Fleet
 #	define FL_RADAR_FRIEND 0, 255, 0
 #	define FL_RADAR_NEUTRAL 0, 97, 255
 #	define FL_RADAR_FOE 255, 0, 0
-#	define FL_RADAR_HALO 0.55f
 #endif
 	namespace Radar
 	{
 		inline constexpr Rgb   kFriend{ FL_RADAR_FRIEND }, kNeutral{ FL_RADAR_NEUTRAL }, kFoe{ FL_RADAR_FOE };
-		inline constexpr float kHalo = FL_RADAR_HALO;  // a dark disc behind each symbol
 	}
 
 	enum class Glyph { kNone, kInventory, kFleet, kShip, kWarn };

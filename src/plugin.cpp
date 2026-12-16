@@ -633,6 +633,99 @@ namespace
 		}
 	}
 
+	// ---- planets: what the game knows of the planet we orbit (diagnostic, once per space cell) ----
+	// The script functions give no planet position (Planet and SpaceshipReference on the CK wiki), so this looks at
+	// what the game itself holds: the planet manager's current planet, the planet the ship belongs to, the locations
+	// above the ship's, and every kind of reference in the cell, with or without 3D, near or far.
+	void LogPlanetProbe(RE::TESObjectREFR* a_ship)
+	{
+		static const RE::TESObjectCELL* logged = nullptr;
+		if (!a_ship || a_ship->parentCell == logged) return;
+		logged = a_ship->parentCell;
+		const RE::TESObjectCELL* cell = logged;
+
+		auto formLine = [](std::uint32_t a_id) {
+			std::string out = std::format("{:08X}", a_id);
+			auto look = [&]() {
+				if (auto* f = a_id ? RE::TESForm::LookupByID(a_id) : nullptr) {
+					const char* ed = f->GetFormEditorID();
+					out += std::format(" '{}' type {:02X} ed '{}'", FormName(f), std::uint32_t(f->GetFormType()), ed ? ed : "");
+				}
+			};
+			Guard("planet form", a_id, look);
+			return out;
+		};
+		{
+			const char* ed = nullptr;
+			auto        get = [&]() { ed = cell->GetFormEditorID(); };
+			Guard("cell name", cell->GetFormID(), get);
+			REX::INFO("planet: cell {:08X} '{}'", cell->GetFormID(), ed ? ed : "");
+		}
+		{
+			std::uint32_t current = 0;
+			auto          get = [&]() {
+				if (auto* m = RE::BGSPlanet::Manager::GetSingleton()) current = m->currentPlanetFormId;
+			};
+			if (Guard("planet manager", 0, get)) REX::INFO("planet: manager current {}", formLine(current));
+		}
+		{
+			std::int32_t  planet = 0, second = 0;
+			std::uint64_t ret = 0;
+			auto          get = [&]() { ret = RE::BGSPlanet::ResolvePlanetFromRef(a_ship, &planet, &second); };
+			if (Guard("planet of ship", a_ship->GetFormID(), get))
+				REX::INFO("planet: of our ship -> {:X}, planet {} second {}", ret, formLine(std::uint32_t(planet)), formLine(std::uint32_t(second)));
+		}
+		{
+			auto walk = [&]() {
+				RE::BGSLocation* loc = a_ship->GetCurrentLocation();
+				for (int i = 0; loc && i < 6; ++i) {
+					const char* ed = loc->GetFormEditorID();
+					REX::INFO("planet: location {} {:08X} '{}' ed '{}'", i, loc->GetFormID(), loc->GetFullName() ? loc->GetFullName() : "", ed ? ed : "");
+					loc = loc->parentLocation.get();
+				}
+			};
+			Guard("planet locations", a_ship->GetFormID(), walk);
+		}
+		// every kind of reference in the cell: one line per base form (at most 80), the nearest of each
+		struct KindSeen { int n = 0; float dist = -1; std::uint32_t ref = 0; bool has3d = false; float d3[3]{}; };
+		std::map<std::uint32_t, KindSeen> kinds;
+		float o3[3]{};
+		const bool own3d = World3D(a_ship, o3, nullptr);
+		const auto origin = a_ship->GetPosition();
+		for (const auto* list : { &g_cellScan.done, &g_cellScan.building })
+			for (const auto id : *list) {
+				auto look = [&]() {
+					auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+					if (!r || r == a_ship || r->parentCell != cell) return;
+					const auto* base = r->GetBaseObject().get();
+					const std::uint32_t bid = base ? base->GetFormID() : 0;
+					const auto p = r->GetPosition();
+					const float dx = p.x - origin.x, dy = p.y - origin.y, dz = p.z - origin.z;
+					const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+					KindSeen& k = kinds[bid];
+					++k.n;
+					if (k.dist < 0 || dist < k.dist) {
+						k.dist = dist, k.ref = id;
+						float p3[3];
+						k.has3d = own3d && World3D(r, p3, nullptr);
+						if (k.has3d) k.d3[0] = p3[0] - o3[0], k.d3[1] = p3[1] - o3[1], k.d3[2] = p3[2] - o3[2];
+					}
+				};
+				Guard("planet cell", id, look);
+			}
+		REX::INFO("planet: {} kinds of reference in the cell, ship at {:.0f} {:.0f} {:.0f}", kinds.size(), origin.x, origin.y, origin.z);
+		int lines = 0;
+		for (const auto& [bid, k] : kinds) {
+			if (++lines > 80) break;
+			auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(k.ref);
+			std::string name;
+			auto get = [&]() { if (r) name = RefName(r); };
+			Guard("planet name", k.ref, get);
+			REX::INFO("planet: base {} x{} nearest {:08X} '{}' at {:.0f}{}", formLine(bid), k.n, k.ref, name, k.dist,
+				k.has3d ? std::format(" (3D {:.0f} {:.0f} {:.0f})", k.d3[0], k.d3[1], k.d3[2]) : std::string(" (no 3D)"));
+		}
+	}
+
 	// which way the ship's nose points in the 3D's rotation: its second column or its second row. Things that do not
 	// move (stations, rocks, markers) drift past opposite to the ship's flight, which runs along its nose; each clear
 	// drift is a vote (a target ahead was drawn at the right, 0.1.54)
@@ -763,6 +856,7 @@ namespace
 		std::vector<RE::TESObjectREFR*> refs{ ship };
 		std::set<RE::TESObjectREFR*>    seen{ ship };
 		ScanCell(ship->parentCell);
+		LogPlanetProbe(ship);
 		const bool ownLoaded = Loaded(ship);  // else the loaded check does not fit this game version: our cell only
 		for (const auto* list : { &g_cellScan.done, &g_cellScan.building })
 			for (const auto id : *list)
