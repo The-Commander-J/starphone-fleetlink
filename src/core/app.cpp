@@ -2449,7 +2449,6 @@ namespace Fleet
 			if (!sh->home) sub = (pilot ? T("Pilot: ", "Pilot: ") + pilot->name : T("Kein Pilot", "No pilot")) + kDot + sub;
 			if (sh->waiting) sub += kDot + T("wartet auf Start", "waits for take-off");
 			else if (!sh->fleet) sub += kDot + (sh->where.empty() ? T("nicht in der Flotte", "not in the fleet") : sh->where);
-			else if (sh->distance >= 0) sub += kDot + Meters(sh->distance, de);
 			r.sub = sub;
 			if (sh->waiting) r.chip = T("WARTET", "WAITING"), r.chipColor = Ink::kYellow;
 			else if (!sh->home && sh->fleet && !sh->pilot) r.chip = T("KEIN PILOT", "NO PILOT"), r.chipColor = Ink::kYellow;
@@ -2474,6 +2473,7 @@ namespace Fleet
 			p.edge = sh.fleet ? Ink::kGreenLine : Ink::kGrey;
 			p.sub = sh.home ? T("Heimatschiff", "Home ship") : sh.waiting ? T("Wartet auf den Start ins All", "Waits for the start into space") : sh.fleet ? T("Begleitschiff", "Escort") : T("Nicht in der Flotte", "Not in the fleet");
 			if (!sh.where.empty()) p.sub += kDot + sh.where;
+			if (!sh.home && sh.fleet && sh.distance >= 0) p.sub += kDot + Meters(sh.distance, de);
 			p.hull = sh.hull;
 			p.shield = sh.shield;
 			if (sh.shield >= 0 && sh.shield < 0.02f) p.shieldText = T("ausgefallen", "down");
