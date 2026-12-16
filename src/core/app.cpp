@@ -317,6 +317,14 @@ namespace Fleet
 					if (const auto it = m_regulars.find(s.id); it != m_regulars.end()) s.pilot = it->second.pilot;
 				if (s.fleet && s.directive != Directive::kUnknown) m_directive[s.id] = int(s.directive);
 			}
+			// ships waiting for the start: their crew shows aboard already (Fleet Link puts it there once in space)
+			for (const auto& s : m_ships)
+				if (s.waiting)
+					if (const auto it = m_regulars.find(s.id); it != m_regulars.end())
+						for (auto& m : m_crew) {
+							const auto& r = it->second;
+							if (!m.dead && (m.id == r.pilot || std::find(r.crew.begin(), r.crew.end(), m.id) != r.crew.end())) m.ship = s.id;
+						}
 		}
 		// ships of the player's fleet that fly around us are escorts; the list gets their state from the map
 		for (auto& c : m_space.contacts) {
@@ -874,19 +882,46 @@ namespace Fleet
 			if (cmd == Cmd::kAssign)
 				if (const ShipInfo* sh = Ship(a.ship); sh && !sh->home && !sh->pilot && m_config.Has(Cmd::kPilot))
 					if (const CrewMember* m = Member(a.id); m && m->CanPilot()) cmd = Cmd::kPilot;
-			// a ship waiting for the start: Fleet Commander does not know it yet, so the pilot is kept for then
-			if (cmd == Cmd::kPilot)
-				if (const ShipInfo* sh = Ship(a.ship); sh && sh->waiting) {
-					m_regulars[sh->id].pilot = a.id;
-					Stamp("regulars", sh->id);
-					NotePilot(a.id, sh->id);
-					SaveCharacter();
-					m_host.Log("queue: pilot " + Hex8(a.id) + " for " + sh->name + " once it is in the fleet");
-					m_host.Sound("ok");
-					m_menu.open = false;
-					Refresh(true);
-					return;
+			// ships waiting for the start: Fleet Commander does not know them yet, so their crew is only kept for then
+			// (it shows aboard at once). Whoever moves elsewhere leaves the waiting ship's list
+			{
+				const ShipInfo* target = Ship(a.ship);
+				const bool      toWaiting = target && target->waiting && cmd != Cmd::kUnassign;
+				bool            wasWaiting = false;
+				for (const auto& s : m_ships)
+					if (s.waiting && !(toWaiting && s.id == a.ship))
+						if (auto it = m_regulars.find(s.id); it != m_regulars.end()) {
+							auto& r = it->second;
+							const auto n = r.crew.size();
+							std::erase(r.crew, a.id);
+							bool hit = r.crew.size() != n;
+							if (r.pilot == a.id) r.pilot = 0, hit = true, NotePilot(a.id, 0);
+							if (hit) Stamp("regulars", s.id), wasWaiting = true;
+						}
+				if (toWaiting) {
+					auto& r = m_regulars[target->id];
+					std::erase(r.crew, a.id);
+					if (cmd == Cmd::kPilot) {
+						if (r.pilot && r.pilot != a.id) r.crew.push_back(r.pilot);  // the old pilot stays aboard as crew
+						r.pilot = a.id;
+						std::erase(r.crew, a.id);
+						NotePilot(a.id, target->id);
+					} else if (r.pilot != a.id)
+						r.crew.push_back(a.id);
+					Stamp("regulars", target->id);
+					m_host.Log("queue: " + Hex8(a.id) + (cmd == Cmd::kPilot ? " flies " : " goes aboard ") + target->name + " once it is in the fleet");
 				}
+				if (toWaiting || wasWaiting) {
+					SaveCharacter();
+					// only Fleet Link knew: nothing for the game (they were never moved there)
+					if (toWaiting || cmd == Cmd::kUnassign) {
+						m_host.Sound("ok");
+						m_menu.open = false;
+						Refresh(true);
+						return;
+					}
+				}
+			}
 			if (!Run(cmd, a)) return;
 			NotePilot(a.id, cmd == Cmd::kPilot ? a.ship : 0);
 			AddBusy(cmd, a.id, a.ship);
@@ -2687,6 +2722,9 @@ namespace Fleet
 			T("Blinkendes Warndreieck, wenn die Schilde eines Begleitschiffs ausfallen.", "A blinking triangle when an escort's shields are down."),
 			m_settings.shieldWarn));
 		s.sel = m_optSel;
+		if (m_settings.illegal)
+			s.warning = T("Sicherheitsprotokolle deaktiviert: Angriffsbefehle auf neutrale Ziele sind möglich. Kopfgeld und Notruf an lokale Autorität möglich.",
+				"Safety protocols disabled: attack orders on neutral targets are possible. Bounty and distress call to local authority possible.");
 		s.promptsLeft = std::string("Fleet Link ") + kVersion;
 		s.prompts = { { kArrowsUD, T("Auswahl", "Select") }, { kArrowsLR, T("Ändern", "Change") },
 			{ T("Rücktaste", "Backspace"), T("Zurück", "Back") } };

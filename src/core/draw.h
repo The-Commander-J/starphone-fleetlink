@@ -22,11 +22,11 @@ namespace Fleet
 	}
 
 	// the contacts on the map: brighter and further apart than the page's colours, as the game's light, shadow and
-	// reflections on the phone dull them (green and blue ran together next to the turquoise disc, 0.1.68): ours lime, neutral pale white, hostile red
+	// reflections on the phone dull them (green and blue ran together next to the turquoise disc, 0.1.68): Michael's #00ff00, #0061ff, #ff0000
 #ifndef FL_RADAR_FRIEND
-#	define FL_RADAR_FRIEND 140, 255, 60
-#	define FL_RADAR_NEUTRAL 225, 215, 255
-#	define FL_RADAR_FOE 255, 40, 40
+#	define FL_RADAR_FRIEND 0, 255, 0
+#	define FL_RADAR_NEUTRAL 0, 97, 255
+#	define FL_RADAR_FOE 255, 0, 0
 #	define FL_RADAR_HALO 0.55f
 #endif
 	namespace Radar
@@ -270,6 +270,7 @@ namespace Fleet
 		Prompts                prompts;
 		std::string            promptsLeft;
 		Rgb                    leftColor{ 150, 158, 168 };
+		std::string            warning;  // a red box above the prompts (safety protocols off)
 	};
 
 	struct MessageScene

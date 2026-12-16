@@ -195,6 +195,15 @@ namespace Fleet
 			c.Fill(int(cx - r * 0.09f), int(cy + r * 0.38f), std::max(1, int(r * 0.2f)), std::max(1, int(r * 0.2f)), ink);
 		}
 
+		// a warning sign drawn as an outline with an exclamation mark in the same colour (illegal targets)
+		void WarnOutline(Canvas& c, float cx, float cy, float r, Rgb col)
+		{
+			const float w = std::max(1.5f, r * 0.14f);
+			PolyLine(c, { { cx, cy - r }, { cx + r * 1.1f, cy + r * 0.85f }, { cx - r * 1.1f, cy + r * 0.85f } }, w, col, true);
+			Stroke(c, cx, cy - r * 0.42f, cx, cy + r * 0.22f, w * 1.15f, col);
+			Disc(c, cx, cy + r * 0.52f, w * 0.75f, col);
+		}
+
 		void DrawGlyph(Canvas& c, Glyph a_g, float cx, float cy, float r, Rgb col)
 		{
 			switch (a_g) {
@@ -367,7 +376,7 @@ namespace Fleet
 			if (!m.open) return;
 			const float s = g.s, tf = 12.0f * s, f = 17.0f * s, nf = 13.0f * s;
 			const int   rowH = int(38 * s), pad = int(14 * s);
-			const int   ind = m.red ? int(24 * s) : 0;  // the warning triangle in front of an illegal order
+			const int   ind = m.red ? int(36 * s) : 0;  // the warning triangle in front of an illegal order
 			std::vector<std::string> note = m.note.empty() ? std::vector<std::string>{} : c.Wrap(m.note, nf, w - 2 * pad - ind, 3);
 			// long lists (a crew member and many ships) scroll: a window of rows around the selection
 			const int   n = int(m.items.size());
@@ -411,7 +420,7 @@ namespace Fleet
 			if (!note.empty()) {
 				int ny = ry + int(8 * s);
 				c.Fill(x + pad, ny - int(4 * s), w - 2 * pad, 1, m.red ? Rgb{ 90, 42, 42 } : kLine);
-				if (m.red) WarnTriangle(c, float(x + pad) + 9 * s, float(ny) + 4 * s + nf * 0.6f, 9 * s, kRedLine, Rgb{ 42, 21, 23 });
+				if (m.red) WarnOutline(c, float(x + pad) + 13 * s, float(ny) + 5 * s + nf * 0.6f, 13 * s, kRed);
 				for (const auto& l : note) {
 					c.Text(x + pad + ind, ny + int(4 * s), l, nf, m.red ? kRed : kDim);
 					ny += int(nf * 1.45f);
@@ -1555,6 +1564,20 @@ namespace Fleet
 			c.Text(tx, y + int(10 * s), c.Fit(r.label, 17.0f * s, lw), 17.0f * s, kInk);
 			c.Text(tx, y + int(35 * s), c.Fit(r.desc, 12.0f * s, lw), 12.0f * s, kDim);
 			if (sel) c.Frame(g.pad - 2, y - 2, w + 4, rowH + 4, std::max(2, int(2.5f * s)), kInk);
+		}
+		if (!v.warning.empty()) {
+			const float f = 13.5f * s;
+			const auto  lines = c.Wrap(v.warning, f, w - int(64 * s), 2);
+			const int   bh = std::max(int(46 * s), int(float(lines.size()) * f * 1.45f) + int(18 * s));
+			const int   by = g.promptTop - bh - int(10 * s);
+			c.Fill(g.pad, by, w, bh, Rgb{ 42, 21, 23 }, 0.92f);
+			c.Frame(g.pad, by, w, bh, std::max(1, int(1.5f * s)), kRedLine);
+			WarnOutline(c, float(g.pad) + 26 * s, float(by) + float(bh) / 2, 12 * s, kRed);
+			int ly = by + (bh - int(float(lines.size()) * f * 1.45f)) / 2;
+			for (const auto& l : lines) {
+				c.Text(g.pad + int(52 * s), ly, l, f, kRed);
+				ly += int(f * 1.45f);
+			}
 		}
 		DrawPrompts(c, g, v.prompts, v.promptsLeft, v.leftColor);
 		return c.Take();
