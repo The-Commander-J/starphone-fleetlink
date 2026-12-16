@@ -176,7 +176,7 @@ namespace Fleet
 			std::vector<BoardCard> cards;     // in the drawn order
 		};
 		std::vector<BoardColumn> BoardColumns() const;
-		bool                     Deployed(const ShipInfo* a_ship) const;
+		std::string              TransferLock(uint32_t a_from, uint32_t a_to) const;  // why crew cannot move (empty: it can)
 		void                     RefreshLists(bool a_ships);
 		int                      BoardKey(int a_key);
 		void                     OpenCardMenu(const BoardColumn& a_col, const BoardCard& a_card);

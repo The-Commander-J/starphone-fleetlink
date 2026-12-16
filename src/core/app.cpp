@@ -861,6 +861,15 @@ namespace Fleet
 			Config::Args a;
 			a.id = a_item.id, a.ship = a_item.other;
 			Cmd cmd = a_item.act == Act::kAssign ? Cmd::kAssign : a_item.act == Act::kUnassign ? Cmd::kUnassign : Cmd::kPilot;
+			if (const CrewMember* m = Member(a.id)) {
+				const uint32_t from = m->ship, to = a_item.act == Act::kUnassign ? 0 : a.ship;
+				if (from != to)
+					if (const std::string why = TransferLock(from, to); !why.empty()) {
+						m_host.Log("transfer refused: " + Hex8(a.id) + " " + Hex8(from) + " -> " + Hex8(to));
+						m_host.Sound("back");
+						return;
+					}
+			}
 			// stationed with Piloting on a ship without a pilot: the pilot (Fleet Commander boards them as crew too)
 			if (cmd == Cmd::kAssign)
 				if (const ShipInfo* sh = Ship(a.ship); sh && !sh->home && !sh->pilot && m_config.Has(Cmd::kPilot))
@@ -923,10 +932,24 @@ namespace Fleet
 
 	// ---- ships ----
 
-	bool App::Deployed(const ShipInfo* a_ship) const
+	// crew moves only where it can walk over (Michael's rules): crew of the active fleet and of the home ship only while
+	// landed or docked at a station; docked with an escort, only between the home ship and that escort. Ships out of
+	// the fleet: always (nobody is aboard them)
+	std::string App::TransferLock(uint32_t a_from, uint32_t a_to) const
 	{
-		// an escort flying with the player: its crew stays as it is until it jumps away or leaves the fleet
-		return a_ship && !a_ship->home && a_ship->fleet && a_ship->distance >= 0 && m_space.inSpace;
+		const ShipInfo* from = a_from ? Ship(a_from) : nullptr;
+		const ShipInfo* to = a_to ? Ship(a_to) : nullptr;
+		auto active = [](const ShipInfo* s) { return s && !s->home && s->fleet && !s->waiting; };
+		auto home = [](const ShipInfo* s) { return s && s->home; };
+		const ShipInfo* dockedWith = m_space.docked && m_space.dockedWith ? Ship(m_space.dockedWith) : nullptr;
+		const bool      atEscort = m_space.docked && active(dockedWith);
+		if (m_space.landed || (m_space.docked && !atEscort)) return {};
+		if (atEscort && ((home(from) && to == dockedWith) || (home(to) && from == dockedWith))) return {};
+		if (active(from) || active(to)) return T("Crew-Transfer für die aktive Flotte im All nicht möglich.", "No crew transfer for the active fleet in space.");
+		if (home(from) || home(to))
+			return T("Crew-Transfer für das Heimatschiff nur gelandet oder an einer Station angedockt möglich.",
+				"Crew transfer for the home ship only while landed or docked at a station.");
+		return {};
 	}
 
 	std::vector<const ShipInfo*> App::FleetShips() const
@@ -1393,12 +1416,17 @@ namespace Fleet
 			const CrewMember* m = Member(a_card.id);
 			if (!m) return;
 			m_menu.title = Upper(m->name);
-			const bool locked = Deployed(ship);
-			if (locked) {
-				add(T("Im Einsatz: Crew erst nach dem Absprung änderbar", "Deployed: crew changes after it jumps away"), Act::kNone, 0, 0);
-				m_menu.items.back().button.enabled = false;
-			} else if (ship) {
+			const uint32_t    from = ship ? ship->id : m->ship;
+			const std::string off = TransferLock(from, 0);
+			auto              lock = [&](const std::string& a_why) {
+                if (a_why.empty()) return;
+                m_menu.items.back().button.enabled = false;
+                if (m_menu.note.empty()) m_menu.note = a_why;
+			};
+			if (ship) {
 				add(T("Vom Schiff nehmen", "Take off the ship"), Act::kUnassign, m->id, ship->id);
+				lock(off);
+				// the seat on the same ship: no transfer
 				if (!ship->home && ship->pilot != m->id && m->CanPilot()) add(T("Als Pilot einsetzen", "Make pilot"), Act::kPilot, m->id, ship->id);
 			}
 			add(T("Fähigkeiten", "Skills"), Act::kSkills, m->id, 0);
@@ -1413,21 +1441,22 @@ namespace Fleet
 					for (const auto& c : m_crew) aboard += !c.dead && c.ship == s->id;
 					m_menu.items.back().button.right = std::to_string(aboard) + "/" + std::to_string(std::max(aboard, s->crewMax));
 					if (s->crewMax > 0 && aboard >= s->crewMax) m_menu.items.back().button.enabled = false;
-					if (locked || Deployed(s)) {
-						m_menu.items.back().button.enabled = false;
-						if (Deployed(s)) m_menu.items.back().button.right = T("im Einsatz", "deployed");
+					if (const std::string why = TransferLock(from, s->id); !why.empty()) {
+						lock(why);
+						m_menu.items.back().button.right = T("gesperrt", "locked");
 					}
 				}
 			add(T("Feuern", "Fire"), Act::kFire, m->id, 0, true);
-			if (locked) m_menu.items.back().button.enabled = false;
+			lock(off);
 			break;
 		}
 		case BoardCard::kAdd: {
 			if (!ship) return;
 			m_menu.title = Upper(ship->name) + T(": CREW STATIONIEREN", ": STATION CREW");
-			if (Deployed(ship)) {
-				add(T("Im Einsatz: Crew erst nach dem Absprung änderbar", "Deployed: crew changes after it jumps away"), Act::kNone, 0, 0);
+			if (const std::string why = TransferLock(0, ship->id); !why.empty()) {
+				add(T("Gesperrt", "Locked"), Act::kNone, 0, 0);
 				m_menu.items.back().button.enabled = false;
+				m_menu.note = why;
 				break;
 			}
 			for (const auto& m : m_crew)
@@ -1441,15 +1470,15 @@ namespace Fleet
 		case BoardCard::kNeedPilot: {
 			if (!ship) return;
 			m_menu.title = Upper(ship->name) + T(": PILOT EINSETZEN", ": ASSIGN PILOT");
-			if (Deployed(ship)) {
-				add(T("Im Einsatz: Crew erst nach dem Absprung änderbar", "Deployed: crew changes after it jumps away"), Act::kNone, 0, 0);
-				m_menu.items.back().button.enabled = false;
-				break;
-			}
 			for (const auto& m : m_crew)
 				if (!m.dead && m.CanPilot()) {
 					add(m.name, Act::kPilot, m.id, ship->id);
 					if (const ShipInfo* on = Ship(m.ship)) m_menu.items.back().button.right = on->name;
+					if (m.ship != ship->id)
+						if (const std::string why = TransferLock(m.ship, ship->id); !why.empty()) {
+							m_menu.items.back().button.enabled = false;
+							if (m_menu.note.empty()) m_menu.note = why;
+						}
 				}
 			if (m_menu.items.empty()) {
 				add(T("Niemand mit Steuerung", "Nobody with Piloting"), Act::kNone, 0, 0);

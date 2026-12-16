@@ -690,6 +690,31 @@ namespace
 		}
 	}
 
+	// the ship the home ship is docked with: the nearest other ship the game runs actors on, within 200 m (docked
+	// ships touch; the game does not say which one it is)
+	std::uint32_t DockedWith(RE::TESObjectREFR* a_ship)
+	{
+		std::uint32_t best = 0;
+		float         bestD = 200.0f;
+		auto*         lists = RE::ProcessLists::GetSingleton();
+		if (!lists) return 0;
+		const auto o = a_ship->GetPosition();
+		for (const auto& h : lists->highActorHandles) {
+			const auto ptr = h.get();
+			RE::Actor* a = ptr.get();
+			if (!a || a->IsDeleted()) continue;
+			RE::TESObjectREFR* s = nullptr;
+			auto               get = [&]() { s = a->GetSpaceship(); };
+			if (!Guard("ship of actor", a->GetFormID(), get) || !s || s == a_ship || s->parentCell != a_ship->parentCell) continue;
+			const auto  p = s->GetPosition();
+			const float d = std::sqrt((p.x - o.x) * (p.x - o.x) + (p.y - o.y) * (p.y - o.y) + (p.z - o.z) * (p.z - o.z));
+			if (d < bestD) bestD = d, best = s->GetFormID();
+		}
+		static std::uint32_t logged = 1;
+		if (best != logged) REX::INFO("docked with {:08X} ({:.0f} m)", best, best ? bestD : 0.0f), logged = best;
+		return best;
+	}
+
 	bool GameSpace(const Fleet::Config& a_config, bool a_cargo, Fleet::SpaceView& a_out)
 	{
 		a_out = {};
@@ -703,7 +728,10 @@ namespace
 			const int  now = player->IsInCombat() ? 1 : 0;
 			if (now != logged) REX::INFO("player in combat (game): {}", now), logged = now;
 		}
-		if (!ship || !ship->parentCell) return true;
+		if (!ship || !ship->parentCell) {
+			a_out.landed = true;  // no ship to fly: crew moves as on the ground
+			return true;
+		}
 		g_home = ship->GetFormID();
 		if (const auto w = LocationName(ship); !w.empty()) a_out.where = w;
 		{
@@ -715,7 +743,10 @@ namespace
 			const std::string  state = std::format("ship {:08X} cell {:08X} landed {} docked {} in space {} (player {}) where '{}' (player '{}')",
 				 g_home, ship->parentCell->GetFormID(), int(landed), int(docked), int(space), int(playerSpace), a_out.where, LocationName(player));
 			if (state != logged) REX::INFO("{}", state), logged = state;
-			if (docked || (!space && !playerSpace && landed)) return true;
+			a_out.landed = !space && !playerSpace && landed;
+			a_out.docked = docked;
+			if (docked) a_out.dockedWith = DockedWith(ship);
+			if (docked || a_out.landed) return true;
 		}
 		a_out.inSpace = true;
 

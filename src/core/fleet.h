@@ -49,6 +49,9 @@ namespace Fleet
 	{
 		bool                 inSpace = false;  // the player flies or sits in a ship in space (else: the map is off)
 		bool                 combat = false;
+		bool                 landed = false;   // the home ship stands on a planet (or the player has none)
+		bool                 docked = false;   // the home ship is docked
+		uint32_t             dockedWith = 0;   // the ship it is docked with, as far as it can be told (0: not known)
 		std::string          where;  // "Orbit Jemison", "Landed"
 		std::vector<Contact> contacts;  // the player's ship is one of them (Side::kPlayer, at 0, 0, 0)
 	};

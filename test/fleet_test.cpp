@@ -920,6 +920,7 @@ namespace
 		FakeHost h;
 		h.dir = Utf8(g_scratch);
 		Scene(h);
+		h.space.landed = true;  // crew moves to the home ship only on the ground or docked at a station
 		App app(h);
 		app.Start();
 		Open(app);
@@ -972,6 +973,59 @@ namespace
 		Key(app, kEnter);
 		CHECK(h.console.size() == 1 && h.console[0].find("AssignPilot\" 00000015 00000202") != std::string::npos);
 		Save(h, "board_pilot");
+	}
+
+	// the crew transfer lock: in space no crew moves to or from the home ship or the active fleet; docked with an
+	// escort, only between the two; ships out of the fleet always
+	void TestTransferLock()
+	{
+		FakeHost h;
+		h.dir = Utf8(g_scratch);
+		Scene(h);
+		auto menu = [&](App& app) {
+			std::map<std::string, bool> out;
+			for (const auto& [label, on] : app.MenuItems())
+				for (const char* n : { "Frontier", "Mantis", "Starhawk", "Razorleaf" })
+					if (label.find(n) != std::string::npos) out[n] = on;
+			return out;
+		};
+		{
+			App app(h);
+			app.Start();
+			Open(app);
+			Key(app, kDown);
+			Key(app, kEnter);
+			Key(app, kEnter);  // the first free crew member, in space
+			auto m = menu(app);
+			CHECK(m.count("Frontier") && !m["Frontier"]);
+			CHECK(m.count("Starhawk") && !m["Starhawk"]);
+			CHECK(m.count("Razorleaf") && m["Razorleaf"]);
+		}
+		h.space.docked = true, h.space.dockedWith = 0x201;  // docked with the Starhawk
+		{
+			App app(h);
+			app.Start();
+			Open(app);
+			Key(app, kDown);
+			Key(app, kEnter);
+			Key(app, kRight);  // the home ship's column
+			Key(app, kEnter);  // its first crew member
+			auto m = menu(app);
+			CHECK(m.count("Starhawk") && m["Starhawk"]);
+			CHECK(m.count("Mantis") && !m["Mantis"]);
+		}
+		h.space.dockedWith = 0x999;  // a station
+		{
+			App app(h);
+			app.Start();
+			Open(app);
+			Key(app, kDown);
+			Key(app, kEnter);
+			Key(app, kEnter);
+			auto m = menu(app);
+			CHECK(m.count("Frontier") && m["Frontier"]);
+			CHECK(m.count("Mantis") && m["Mantis"]);
+		}
 	}
 
 	// a long crew list on one ship scrolls with the selection
@@ -1043,6 +1097,7 @@ int main(int argc, char** argv)
 	TestSaveBinding();
 	TestBusy();
 	TestPilotAndDeployed();
+	TestTransferLock();
 	TestLongCrew();
 	TestNoCharacter();
 	TestFleetCountWins();
