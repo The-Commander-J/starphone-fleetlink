@@ -28,6 +28,7 @@
 #include "win/lang.h"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -637,12 +638,29 @@ namespace
 	// The script functions give no planet position (Planet and SpaceshipReference on the CK wiki), so this looks at
 	// what the game itself holds: the planet manager's current planet, the planet the ship belongs to, the locations
 	// above the ship's, and every kind of reference in the cell, with or without 3D, near or far.
+	void LogPlanetScene(RE::TESObjectREFR* a_ship);
+
 	void LogPlanetProbe(RE::TESObjectREFR* a_ship)
 	{
-		static const RE::TESObjectCELL* logged = nullptr;
-		if (!a_ship || a_ship->parentCell == logged) return;
-		logged = a_ship->parentCell;
-		const RE::TESObjectCELL* cell = logged;
+		// once per place, 5 s after arriving (0.1.71 looked at once: the whole orbit sits in one 'GalaxyCell', and
+		// the planet's surroundings were not loaded yet)
+		static std::uint32_t                         logged = 0, pending = 0;
+		static std::chrono::steady_clock::time_point since{};
+		if (!a_ship) return;
+		std::uint32_t place = 0;
+		{
+			auto get = [&]() { if (auto* l = a_ship->GetCurrentLocation()) place = l->GetFormID(); };
+			Guard("planet place", a_ship->GetFormID(), get);
+		}
+		const auto now = std::chrono::steady_clock::now();
+		if (place == logged) return;
+		if (place != pending) {
+			pending = place, since = now;
+			return;
+		}
+		if (now - since < std::chrono::seconds(5)) return;
+		logged = place;
+		const RE::TESObjectCELL* cell = a_ship->parentCell;
 
 		auto formLine = [](std::uint32_t a_id) {
 			std::string out = std::format("{:08X}", a_id);
@@ -696,7 +714,7 @@ namespace
 			for (const auto id : *list) {
 				auto look = [&]() {
 					auto* r = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
-					if (!r || r == a_ship || r->parentCell != cell) return;
+					if (!r || r == a_ship || (r->parentCell != cell && !Loaded(r))) return;
 					const auto* base = r->GetBaseObject().get();
 					const std::uint32_t bid = base ? base->GetFormID() : 0;
 					const auto p = r->GetPosition();
@@ -713,7 +731,7 @@ namespace
 				};
 				Guard("planet cell", id, look);
 			}
-		REX::INFO("planet: {} kinds of reference in the cell, ship at {:.0f} {:.0f} {:.0f}", kinds.size(), origin.x, origin.y, origin.z);
+		REX::INFO("planet: {} kinds of reference around, ship at {:.0f} {:.0f} {:.0f}", kinds.size(), origin.x, origin.y, origin.z);
 		int lines = 0;
 		for (const auto& [bid, k] : kinds) {
 			if (++lines > 80) break;
@@ -721,9 +739,78 @@ namespace
 			std::string name;
 			auto get = [&]() { if (r) name = RefName(r); };
 			Guard("planet name", k.ref, get);
-			REX::INFO("planet: base {} x{} nearest {:08X} '{}' at {:.0f}{}", formLine(bid), k.n, k.ref, name, k.dist,
+			std::uint32_t refCell = 0;
+			auto getCell = [&]() { if (r && r->parentCell) refCell = r->parentCell->GetFormID(); };
+			Guard("planet cell of", k.ref, getCell);
+			REX::INFO("planet: base {} x{} nearest {:08X} '{}' cell {:08X} at {:.0f}{}", formLine(bid), k.n, k.ref, name, refCell, k.dist,
 				k.has3d ? std::format(" (3D {:.0f} {:.0f} {:.0f})", k.d3[0], k.d3[1], k.d3[2]) : std::string(" (no 3D)"));
 		}
+		LogPlanetScene(a_ship);
+	}
+
+	// the scene the game draws: from our ship's 3D up to the root, then the big or planet-like nodes below it (a
+	// planet is far and huge: its bound's radius shows it, its name may too). Positions relative to our ship's 3D.
+	void LogPlanetScene(RE::TESObjectREFR* a_ship)
+	{
+		const std::uint8_t* own = nullptr;
+		auto get = [&]() {
+			const auto* data = *reinterpret_cast<const std::uint8_t* const*>(reinterpret_cast<const std::uint8_t*>(a_ship) + 0xB8);
+			own = data ? *reinterpret_cast<const std::uint8_t* const*>(data + 8) : nullptr;
+		};
+		if (!Guard("scene own", a_ship->GetFormID(), get) || !own) {
+			REX::INFO("planet scene: our ship has no 3D");
+			return;
+		}
+		const auto* av = reinterpret_cast<const RE::NiAVObject*>(own);
+		const float o[3]{ reinterpret_cast<const float*>(own + 0x80)[12], reinterpret_cast<const float*>(own + 0x80)[13], reinterpret_cast<const float*>(own + 0x80)[14] };
+		auto describe = [&](const RE::NiAVObject* a_obj, int a_depth, const char* a_why) {
+			auto line = [&]() {
+				const auto* b = reinterpret_cast<const std::uint8_t*>(a_obj);
+				const auto* m = reinterpret_cast<const float*>(b + 0x80);
+				const auto* bound = reinterpret_cast<const float*>(b + 0x100);
+				const char* nm = a_obj->name.c_str();
+				auto*       node = const_cast<RE::NiAVObject*>(a_obj)->GetAsNiNode();
+				const float dx = m[12] - o[0], dy = m[13] - o[1], dz = m[14] - o[2];
+				const float bx = bound[0] - o[0], by = bound[1] - o[1], bz = bound[2] - o[2];
+				REX::INFO("planet scene: {} d{} '{}' {} children, at {:.0f} {:.0f} {:.0f} ({:.0f} m), bound {:.0f} {:.0f} {:.0f} r {:.0f}", a_why, a_depth,
+					nm ? nm : "", node ? int(node->children.size()) : -1, dx, dy, dz, std::sqrt(dx * dx + dy * dy + dz * dz), bx, by, bz, bound[3]);
+			};
+			Guard("scene line", 0, line);
+		};
+		// up
+		const RE::NiAVObject* root = av;
+		for (int i = 0; i < 40; ++i) {
+			const RE::NiAVObject* up = nullptr;
+			auto step = [&]() { up = reinterpret_cast<const RE::NiAVObject*>(*reinterpret_cast<const std::uint8_t* const*>(reinterpret_cast<const std::uint8_t*>(root) + 0x38)); };
+			if (!Guard("scene up", 0, step) || !up) break;
+			root = up;
+			describe(root, -i - 1, "up");
+		}
+		// down: every node to depth 2, below that the big ones and the planet-like names; at most 30000 nodes, 150 lines
+		auto lower = [](std::string a) { for (auto& ch : a) ch = char(std::tolower(static_cast<unsigned char>(ch))); return a; };
+		int visited = 0, lines = 0;
+		std::vector<std::pair<const RE::NiAVObject*, int>> todo{ { root, 0 } };
+		while (!todo.empty() && visited < 30000 && lines < 150) {
+			auto [obj, depth] = todo.back();
+			todo.pop_back();
+			++visited;
+			if (obj == av) continue;  // our ship's own parts
+			bool show = depth <= 2;
+			auto look = [&]() {
+				const char* nm = obj->name.c_str();
+				const std::string n = lower(nm ? nm : "");
+				const float r = reinterpret_cast<const float*>(reinterpret_cast<const std::uint8_t*>(obj) + 0x100)[3];
+				for (const char* key : { "planet", "orbit", "body", "moon", "sun", "star", "sky", "galaxy", "atmos", "surface", "terrain" })
+					if (n.find(key) != std::string::npos) show = true;
+				if (r > 50000) show = true;
+				if (auto* node = const_cast<RE::NiAVObject*>(obj)->GetAsNiNode())
+					for (std::uint32_t i = 0; i < node->children.size() && i < 2000; ++i)
+						if (auto* ch = node->children[i].get()) todo.emplace_back(ch, depth + 1);
+			};
+			if (!Guard("scene down", 0, look)) continue;
+			if (show) describe(obj, depth, "down"), ++lines;
+		}
+		REX::INFO("planet scene: {} nodes looked at, {} shown", visited, lines);
 	}
 
 	// which way the ship's nose points in the 3D's rotation: its second column or its second row. Things that do not
