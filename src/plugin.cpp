@@ -1289,9 +1289,24 @@ namespace
 			std::vector<const RE::PerkRankData*> ranks;
 			if (a->perks && a->perks->perkRanks)
 				for (const auto& pr : *a->perks->perkRanks) ranks.push_back(&pr);
-			if (ranks.empty())
-				if (auto* npc = a->GetNPC())
-					for (const auto& pr : static_cast<RE::BGSPerkRankArray*>(npc)->perks) ranks.push_back(&pr);
+			// none on the actor: the base form, its face NPC chain and its template (generic crew are made from
+			// templates); the first with perks counts
+			std::string tried;
+			if (ranks.empty()) {
+				std::vector<RE::TESNPC*> bases;
+				if (auto* npc = a->GetNPC()) {
+					for (auto* n = npc; n && bases.size() < 6; n = n->faceNPC) bases.push_back(n);
+					for (std::size_t i = 0; i < bases.size() && bases.size() < 10; ++i)
+						if (auto* t = static_cast<RE::TESActorBaseData*>(bases[i])->baseTemplateForm; t && t->GetFormType() == RE::FormType::kNPC_)
+							if (std::find(bases.begin(), bases.end(), static_cast<RE::TESNPC*>(t)) == bases.end()) bases.push_back(static_cast<RE::TESNPC*>(t));
+				}
+				for (auto* n : bases) {
+					const auto& perks = static_cast<RE::BGSPerkRankArray*>(n)->perks;
+					tried += std::format(" {:08X}:{}", n->GetFormID(), perks.size());
+					if (ranks.empty())
+						for (const auto& pr : perks) ranks.push_back(&pr);
+				}
+			}
 			{
 				for (const auto* prp : ranks) {
 					const auto& pr = *prp;
@@ -1307,6 +1322,13 @@ namespace
 					sk.role = Fleet::RoleOf(sk.name);
 					m.skills.push_back(sk);
 				}
+			}
+			{
+				// for the log: crew without any skill, once each, with the forms looked at
+				static std::set<std::uint32_t> noSkill;
+				if (m.skills.empty() && noSkill.insert(id).second && noSkill.size() <= 20)
+					REX::INFO("skills of {:08X} '{}': none found (actor perks {}, bases{})", id, m.name,
+						a->perks && a->perks->perkRanks ? int(a->perks->perkRanks->size()) : -1, tried.empty() ? std::string(" -") : tried);
 			}
 			if (!loggedPerks && !m.skills.empty()) {
 				loggedPerks = true;

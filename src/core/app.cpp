@@ -253,8 +253,15 @@ namespace Fleet
 			const auto ships = FleetShips();
 			if (m_fleetSel >= 0 && m_fleetSel < int(ships.size())) keepFleet = ships[std::size_t(m_fleetSel)]->id;
 		}
+		const uint32_t homeBefore = m_lastHome;
 		RefreshLists(a_ships);
 		if (a_ships) {
+			// a new home ship: the board and the list start at it (the selection stayed on the old one, which looked as if
+			// the switch had not arrived)
+			if (homeBefore && m_lastHome != homeBefore) {
+				keepCol = keepFleet = m_lastHome;
+				m_first = 0, m_scroll = 0;
+			}
 			const auto cols = BoardColumns();
 			for (int i = 0; keepCol && i < int(cols.size()); ++i)
 				if (cols[std::size_t(i)].ship == keepCol) {
