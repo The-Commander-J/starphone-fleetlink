@@ -561,6 +561,52 @@ namespace
 		}).detach();
 	}
 
+	// the player's home ship as the game sets it (Game.GetPlayerHomeSpaceShip): right after a new one is chosen at a
+	// ship technician, before the player has boarded it (player->GetSpaceship() names the ship last flown).
+	// Falls back to that ship when the script function cannot be called.
+	RE::TESObjectREFR* HomeShip(RE::PlayerCharacter* a_player)
+	{
+		static RE::BSScript::NF_util::NativeFunctionBase* fn = nullptr;
+		static bool                                       searched = false;
+		static int                                        faults = 0;
+		RE::TESObjectREFR* flown = a_player ? a_player->GetSpaceship() : nullptr;
+		if (!searched) {
+			searched = true;
+			auto find = [&]() { fn = FindNative("Game", "GetPlayerHomeSpaceShip"); };
+			Guard("home ship find", 0, find);
+			REX::INFO("home ship: Game.GetPlayerHomeSpaceShip {}", fn ? "found" : "not found, the ship last flown counts");
+		}
+		if (!fn || faults >= 3) return flown;
+		RE::TESObjectREFR* home = nullptr;
+		bool               ok = false;
+		auto call = [&]() {
+			auto* vmInt = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			auto* vm = RE::GameVM::GetSingleton() ? RE::GameVM::GetSingleton()->GetVM() : nullptr;
+			if (!vmInt || !vm) return;
+			RE::BSScript::Variable self, result;  // a global function: no object
+			alignas(16) std::byte  frame[sizeof(RE::BSScript::StackFrame)]{};
+			*reinterpret_cast<void**>(frame) = g_sc.stackDummy;
+			ok = fn->MarshallAndDispatch(self, *vmInt, 0, result, *reinterpret_cast<const RE::BSScript::StackFrame*>(frame));
+			if (ok && result.is<RE::BSScript::Object>())
+				if (const auto obj = RE::BSScript::get<RE::BSScript::Object>(result)) {
+					const auto type = static_cast<std::uint32_t>(RE::FormType::kREFR);
+					home = static_cast<RE::TESObjectREFR*>(vm->GetObjectHandlePolicy().GetObjectForHandle(type, obj->GetHandle()));
+				}
+		};
+		if (!Guard("home ship call", 0, call)) {
+			if (++faults >= 3) REX::INFO("home ship: script function off after 3 faults");
+			return flown;
+		}
+		static std::uint32_t logged = 0;
+		const std::uint32_t  id = home ? home->GetFormID() : 0;
+		if (id != logged) {
+			logged = id;
+			REX::INFO("home ship: the game names {:08X} '{}' (call {}; last flown {:08X})", id, home ? RefName(home) : std::string(), ok ? "ok" : "refused",
+				flown ? flown->GetFormID() : 0);
+		}
+		return home ? home : flown;
+	}
+
 	// the ship a ship fights (0: none, or not known)
 	std::uint32_t CombatTarget(RE::TESObjectREFR* a_ship)
 	{
@@ -834,7 +880,7 @@ namespace
 		if (!player || !player->parentCell) return false;
 		g_shieldAv = a_config.shieldAv;
 		a_out.where = LocationName(player);
-		RE::TESObjectREFR* ship = player->GetSpaceship();
+		RE::TESObjectREFR* ship = HomeShip(player);
 		{
 			static int logged = -1;
 			const int  now = player->IsInCombat() ? 1 : 0;
@@ -1097,7 +1143,7 @@ namespace
 		a_crew.clear();
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		if (!player) return;
-		if (auto* s = player->GetSpaceship()) g_home = s->GetFormID();
+		if (auto* s = HomeShip(player)) g_home = s->GetFormID();
 		ScanForms();
 
 		// the crew: everyone in the crew list of the home ship, an escort or an outpost (as Squad Link and StarPhone Pro
