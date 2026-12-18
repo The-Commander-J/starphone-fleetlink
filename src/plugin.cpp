@@ -1282,6 +1282,10 @@ namespace
 			const auto it = shipOf.find(id);
 			m.ship = it != shipOf.end() ? it->second : 0;
 			if (!m.ship) m.where = placeOf.count(id) ? placeOf[id] : LocationName(a);
+			{
+				static RE::BGSKeyword* genericKw = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("Crew_CrewTypeGeneric");
+				m.generic = genericKw && a->HasKeyword(genericKw);
+			}
 			// where they really are (for the log: crew of a parked ship must not stand on the home ship)
 			m.place = std::format("{} ({:08X}{})", LocationName(a), a->parentCell ? a->parentCell->GetFormID() : 0, a->IsDisabled() ? ", disabled" : "");
 			// skills: the actor's own perks; generic crew (specialists) carry theirs on the base form (0.1.75 showed

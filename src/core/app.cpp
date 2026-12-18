@@ -2161,9 +2161,15 @@ namespace Fleet
 		a.id = a_crew, a.ship = a_ship;
 		if (!Run(Cmd::kStation, a)) return false;
 		NotePilot(a_crew, 0);
-		if (a_sendHome && m_config.Has(Cmd::kSendHome)) RunLines(m_config.Lines(Cmd::kSendHome, a));
+		// generic crew (hired at a bar) is not sent away: the game takes them for crew for hire there and lets them go
+		// (0.1.76: the Ballistic Weapons Specialist was free again after a switch)
+		const CrewMember* m = Member(a_crew);
+		const bool        generic = m && m->generic;
+		const bool        send = a_sendHome && !generic && m_config.Has(Cmd::kSendHome);
+		if (send) RunLines(m_config.Lines(Cmd::kSendHome, a));
 		const ShipInfo* sh = Ship(a_ship);
-		m_host.Log("station: " + Hex8(a_crew) + " on " + (sh ? sh->name : Hex8(a_ship)) + (a_sendHome ? ", sent to where they come from" : ""));
+		m_host.Log("station: " + Hex8(a_crew) + " on " + (sh ? sh->name : Hex8(a_ship)) +
+				   (send ? ", sent to where they come from" : a_sendHome && generic ? ", generic crew: stays where they are" : ""));
 		return true;
 	}
 
@@ -2207,7 +2213,7 @@ namespace Fleet
 		// LoadCrewInterior, 0.1.75: most of them stood aboard although put back): send them home again once it is done
 		if ((sw.looks == 3 || sw.looks == 7) && m_config.Has(Cmd::kSendHome))
 			for (const auto& [id, tries] : sw.crew)
-				if (const CrewMember* m = Member(id); tries > 0 && m && !m->dead && m->ship == sw.from) {
+				if (const CrewMember* m = Member(id); tries > 0 && m && !m->dead && !m->generic && m->ship == sw.from) {
 					Config::Args a;
 					a.id = id;
 					RunLines(m_config.Lines(Cmd::kSendHome, a));
