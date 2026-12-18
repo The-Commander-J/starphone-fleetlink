@@ -132,6 +132,8 @@ namespace Fleet
 		case Cmd::kSettle: return "settle";
 		case Cmd::kProvoke: return "provoke";
 		case Cmd::kCalm: return "calm";
+		case Cmd::kStation: return "station";
+		case Cmd::kSendHome: return "send_home";
 		default: return "";
 		}
 	}
@@ -153,7 +155,7 @@ namespace Fleet
 
 	std::string Config::DefaultText()
 	{
-		return "; StarPhone Fleet Link\n"
+		std::string t = "; StarPhone Fleet Link\n"
 			   ";\n"
 			   "; [commands]: Konsolenzeilen (wie in Squad Link). Leer = der Befehl ist noch nicht eingerichtet; die App sagt das dann.\n"
 			   ";   Console lines (as in Squad Link). Empty = not set up yet; the app says so.\n"
@@ -178,7 +180,7 @@ namespace Fleet
 			   ";   FC_QUST_Manager, as its terminal does. The directive is fleet-wide there, the distance per ship.\n"
 			   "\n"
 			   "[general]\n"
-			   "version = 11\n"
+			   "version = @VERSION@\n"
 			   "\n"
 			   "[status]\n"
 			   "; Wert (Actor Value) der Schilde eines Schiffs / the ship's shield value\n"
@@ -217,6 +219,14 @@ namespace Fleet
 			   "assign = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.AssignCrewToShip\" {id} {ship}\n"
 			   "unassign = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.DismissCrewFromShip\" {id} {ship} 1\n"
 			   "pilot = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.AssignPilot\" {id} {ship}\n"
+			   "; Crew auf das Heimatschiff oder ein abgestelltes Schiff (nicht in der Flotte): die Grundfunktion des Spiels\n"
+			   ";   SpaceshipReference.AssignCrew, wie sein Crew-Menue (ohne Fleet Commander). Leer = auch hier Fleet Commander\n"
+			   ";   crew onto the home ship or a parked ship: the game's own AssignCrew, as its crew menu does; empty = Fleet Commander\n"
+			   "station = {ship}.cf \"SpaceshipReference.AssignCrew\" {id}\n"
+			   "; Crew eines abgestellten Schiffs an ihren Ursprungsort (Lodge, Crucible ...), wie das Spiel es bei entlassener\n"
+			   ";   Crew macht; sonst stuende sie auf deinem Heimatschiff. Wer dir gerade folgt, bleibt bei dir\n"
+			   ";   crew of a parked ship to where they come from, as the game does for dismissed crew; active followers stay\n"
+			   "send_home = cqf {form:SQ_PlayerShip} \"SQ_PlayerShipScript.MoveCrewToHome\" {id}\n"
 			   "fire = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.FireCrewMember\" {id}\n"
 			   "; Schiff in die aktive Flotte / aus ihr heraus (Fleet Commander nimmt dabei die Crew vom Schiff)\n"
 			   ";   ship into / out of the active fleet (Fleet Commander takes the crew off the ship)\n"
@@ -238,6 +248,9 @@ namespace Fleet
 			   ";   after arrival: the ship's engines and AI on, crew and pilot aboard (Fleet Commander's steps)\n"
 			   "settle = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.MoveAllCrewToShip\" {id}"
 			   " | cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.RefreshShipFollowerAI\" {id}\n";
+		const auto at = t.find("@VERSION@");
+		if (at != std::string::npos) t.replace(at, 9, std::to_string(kConfigVersion));  // the file stays as it is until the next change
+		return t;
 	}
 
 	void Config::Parse(const std::string& a_text)

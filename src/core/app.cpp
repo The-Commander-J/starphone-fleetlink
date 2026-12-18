@@ -187,6 +187,7 @@ namespace Fleet
 			}
 		}
 		m_charLoaded = true;
+		m_host.SetTimer("homewatch", 3000, true);
 		for (const auto& [id, v] : m_member)
 			if (v == 2) {
 				AwaitSpace(Hex8(id));  // saved while waiting on the ground
@@ -301,6 +302,17 @@ namespace Fleet
 						added = true;
 					}
 				if (added) SaveCharacter();
+				// a new home ship (chosen at a ship technician, or by taking the controls of another ship)
+				uint32_t home = 0;
+				for (const auto& s : m_ships)
+					if (s.home) home = s.id;
+				if (home && m_lastHome && home != m_lastHome) StartHomeSwitch(m_lastHome, home);
+				if (home) m_lastHome = home;
+				if (!m_switch.from) {
+					m_lastShipOf.clear();
+					for (const auto& m : m_crew)
+						if (!m.dead) m_lastShipOf[m.id] = m.ship;
+				}
 			}
 			HoldCrew();
 			// what Fleet Commander has set wins over what Fleet Link remembers
@@ -868,6 +880,7 @@ namespace Fleet
 		case Act::kPilot: {
 			Config::Args a;
 			a.id = a_item.id, a.ship = a_item.other;
+			m_switch.crew.erase(a.id);  // moved by the player: no longer put back after a home ship switch
 			Cmd cmd = a_item.act == Act::kAssign ? Cmd::kAssign : a_item.act == Act::kUnassign ? Cmd::kUnassign : Cmd::kPilot;
 			if (const CrewMember* m = Member(a.id)) {
 				const uint32_t from = m->ship, to = a_item.act == Act::kUnassign ? 0 : a.ship;
@@ -922,6 +935,17 @@ namespace Fleet
 					}
 				}
 			}
+			// the home ship or a parked ship (not in the fleet): the game's own assignment, no Fleet Commander. Crew of a
+			// parked ship goes to where it comes from (else it would stand on the home ship, as if twice there)
+			if (cmd == Cmd::kAssign && m_config.Has(Cmd::kStation))
+				if (const ShipInfo* sh = Ship(a.ship); sh && (sh->home || !sh->fleet) && !sh->waiting) {
+					if (!Station(a.id, a.ship, !sh->home)) return;
+					AddBusy(Cmd::kAssign, a.id, a.ship);
+					m_host.Sound("ok");
+					m_menu.open = false;
+					Refresh(true);
+					return;
+				}
 			if (!Run(cmd, a)) return;
 			NotePilot(a.id, cmd == Cmd::kPilot ? a.ship : 0);
 			AddBusy(cmd, a.id, a.ship);
@@ -1271,6 +1295,9 @@ namespace Fleet
 		if (!sh) return;
 		std::vector<std::string> missing;
 		int                      aboard = 0;
+		// out of the fleet now: the crew stays assigned to the parked ship (the game's own assignment) and goes to where
+		// it comes from, instead of standing on the home ship
+		const bool               parked = !sh->fleet && !sh->home && !sh->waiting && m_config.Has(Cmd::kStation);
 		auto                     free = [&](uint32_t a_id) -> const CrewMember* {
 			const CrewMember* m = Member(a_id);
 			if (!m || m->dead) {
@@ -1293,11 +1320,18 @@ namespace Fleet
 			}
 			Config::Args a;
 			a.id = id, a.ship = ship;
-			if (m->ship == ship) ++aboard;
+			// parked: always (the lists may still show them aboard while Fleet Commander's change settles; the same
+			// assignment again does no harm)
+			if (parked) {
+				if (Station(id, ship, true)) ++aboard;
+			} else if (m->ship == ship) ++aboard;
 			else if (Run(Cmd::kAssign, a)) ++aboard, AddBusy(Cmd::kAssign, id, ship);
 		}
 		if (const uint32_t p = it->second.pilot)
-			if (free(p)) {
+			if (parked) {
+				// no one flies a parked ship: aboard as crew; Fleet Link keeps them as its pilot for the next time in the fleet
+				if (free(p)) Station(p, ship, true);
+			} else if (free(p)) {
 				Config::Args a;
 				a.id = p, a.ship = ship;
 				if (Run(Cmd::kPilot, a)) {
@@ -1734,6 +1768,16 @@ namespace Fleet
 				RestoreRegulars();
 				return 0;
 			}
+			if (ev.target == "homewatch") {
+				// a new home ship also with the phone away: the game moves the crew at once
+				if (m_charLoaded && !m_switch.from)
+					if (const uint32_t id = m_host.HomeShipId(); id && m_lastHome && id != m_lastHome) Refresh(true);
+				return 0;
+			}
+			if (ev.target == "homeswitch") {
+				StepHomeSwitch();
+				return 0;
+			}
 			if (ev.target == "fleetcheck") {
 				CheckFleetChange();
 				return 0;
@@ -2104,6 +2148,62 @@ namespace Fleet
 		if (m_shown) Redraw();
 	}
 
+	bool App::Station(uint32_t a_crew, uint32_t a_ship, bool a_sendHome)
+	{
+		Config::Args a;
+		a.id = a_crew, a.ship = a_ship;
+		if (!Run(Cmd::kStation, a)) return false;
+		NotePilot(a_crew, 0);
+		if (a_sendHome && m_config.Has(Cmd::kSendHome)) RunLines(m_config.Lines(Cmd::kSendHome, a));
+		const ShipInfo* sh = Ship(a_ship);
+		m_host.Log("station: " + Hex8(a_crew) + " on " + (sh ? sh->name : Hex8(a_ship)) + (a_sendHome ? ", sent to where they come from" : ""));
+		return true;
+	}
+
+	void App::StartHomeSwitch(uint32_t a_from, uint32_t a_to)
+	{
+		const ShipInfo* from = Ship(a_from);
+		const ShipInfo* to = Ship(a_to);
+		m_host.Log("home ship: " + (from ? from->name : Hex8(a_from)) + " -> " + (to ? to->name : Hex8(a_to)));
+		m_switch = {};
+		if (!from) {
+			m_host.Log("home ship: the old one is gone (sold?): its crew stays with the new one");
+			return;
+		}
+		if (!m_config.Has(Cmd::kStation)) return;
+		for (const auto& [id, ship] : m_lastShipOf)
+			if (ship == a_from) m_switch.crew[id] = 0;
+		if (m_switch.crew.empty()) return;
+		m_switch.from = a_from, m_switch.to = a_to;
+		m_host.Log("home ship: " + std::to_string(m_switch.crew.size()) + " crew of " + from->name + " stay with it");
+		m_host.SetTimer("homeswitch", 1500, false);
+	}
+
+	void App::StepHomeSwitch()
+	{
+		if (!m_switch.from) return;
+		auto& sw = m_switch;
+		++sw.looks;
+		Refresh(true);
+		if (!sw.from) return;           // a refresh found yet another home ship
+		int moved = 0;
+		for (auto& [id, tries] : sw.crew) {
+			const CrewMember* m = Member(id);
+			if (!m || m->dead || m->ship != sw.to || tries >= 3) continue;  // not taken along (or the player moved them since)
+			++tries;
+			if (Station(id, sw.from, true)) {
+				++moved;
+				m_host.Log("home ship: " + m->name + " back on the old home ship" + (tries > 1 ? " (again: try " + std::to_string(tries) + ")" : ""));
+			}
+		}
+		if (moved) Refresh(true);
+		if (sw.looks < 12) m_host.SetTimer("homeswitch", 3000, false);  // about 30 s
+		else {
+			m_host.Log("home ship: switch done");
+			sw = {};
+		}
+	}
+
 	void App::AwaitSpace(const std::string& a_name)
 	{
 		if (m_awaitSpace) return;
@@ -2168,6 +2268,11 @@ namespace Fleet
 		m_launchTried.clear();
 		m_wasInSpace = false;
 		m_awaitSpace = false;
+		m_lastHome = 0;
+		m_lastShipOf.clear();
+		m_switch = {};
+		m_host.SetTimer("homewatch", 0, false);
+		m_host.SetTimer("homeswitch", 0, false);
 		m_host.SetTimer("launch", 0, false);
 		m_host.SetTimer("await_space", 0, false);
 		m_hostile.clear();

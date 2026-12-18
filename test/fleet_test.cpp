@@ -103,7 +103,7 @@ namespace
 		bool FormId(const std::string& a_edid, uint32_t& id) override
 		{
 			// Fleet Commander's quest and the game's Health
-			id = a_edid == "FC_QUST_Manager" ? 0x01000806u : a_edid == "Health" ? 0x000002D4u : 0u;
+			id = a_edid == "FC_QUST_Manager" ? 0x01000806u : a_edid == "Health" ? 0x000002D4u : a_edid == "SQ_PlayerShip" ? 0x000174A2u : 0u;
 			return id != 0;
 		}
 		void SetTimer(const std::string& t, uint32_t ms, bool) override { timers[t] = ms; }
@@ -555,7 +555,7 @@ namespace
 		FakeHost h;
 		const auto dir = g_scratch / "configured";
 		std::filesystem::create_directories(dir);
-		WriteFile(dir / kIniName, "[general]\nversion=20\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
+		WriteFile(dir / kIniName, "[general]\nversion=" + std::to_string(kConfigVersion) + "\n[commands]\njump = {id}.fcjump\ndistance = {id}.fcdistance {value}\ndirective = fcdir {value}\n");
 		h.dir = Utf8(dir);
 		Scene(h);
 		App app(h);
@@ -617,14 +617,17 @@ namespace
 			if (m.id == 0x10) CHECK(m.ship == 0x200);
 		for (const auto& sh : app.Ships())
 			if (sh.id == 0x200) CHECK(sh.pilot == 0x10);
-		for (auto& m : h.crew)
-			if (m.id == 0x10) m.ship = 0x200;
 		CHECK(h.store[kCharacter]["fleet"].find("regulars") != std::string::npos);
 		// the crew stays with the ship: back aboard once Fleet Commander has taken it off
 		CHECK(h.timers.count("restore") && h.timers["restore"] == 2500);
 		h.console.clear();
 		app.OnEvent({ kTimer, "restore", 0, 0, "" });
-		CHECK(!h.console.empty() && h.console.back() == "cqf 01000806 \"FC_Script_FleetManager.AssignPilot\" 00000010 00000200");
+		// out of the fleet: the game's own assignment to the parked ship, and off to where she comes from
+		CHECK(h.console.size() == 2 && h.console[0] == "00000200.cf \"SpaceshipReference.AssignCrew\" 00000010" &&
+			  h.console[1] == "cqf 000174A2 \"SQ_PlayerShipScript.MoveCrewToHome\" 00000010");
+		for (auto& m : h.crew)
+			if (m.id == 0x10) m.ship = 0x200;  // the game follows
+		Tick(app);
 		h.timers.erase("restore");
 		const ShipInfo* mantis = nullptr;
 		for (const auto& s : app.Ships())
@@ -932,7 +935,8 @@ namespace
 		Key(app, kDown);   // station on the first ship
 		h.console.clear();
 		Key(app, kEnter);
-		CHECK(h.console.size() == 1 && h.console[0].find("AssignCrewToShip") != std::string::npos);
+		// the home ship: the game's own assignment, no Fleet Commander
+		CHECK(h.console.size() == 1 && h.console[0].find("SpaceshipReference.AssignCrew") != std::string::npos);
 		CHECK(h.timers.count("busy") && h.timers["busy"] == 120);
 		app.OnEvent({ kTimer, "busy", 0, 0, "" });
 		Save(h, "board_busy");
@@ -1083,6 +1087,57 @@ namespace
 	}
 }
 
+	// a new home ship: the game takes the old home ship's crew along; Fleet Link puts it back and sends it home, and
+	// once more when one turns up on the new ship later (the crew mod's flaw)
+	void TestHomeSwitch()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "homeswitch";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		h.space.landed = true;
+		App app(h);
+		app.Start();
+		Open(app);
+		CHECK(h.timers.count("homewatch") && h.timers["homewatch"] == 3000);
+		// the Razorleaf becomes the home ship; the game moves the Frontier's crew (Barrett) along
+		std::vector<uint32_t> fromFrontier;
+		for (const auto& m : h.crew)
+			if (m.ship == 0x100) fromFrontier.push_back(m.id);
+		CHECK(!fromFrontier.empty());
+		for (auto& s : h.ships) s.home = s.id == 0x202;
+		for (auto& m : h.crew)
+			if (m.ship == 0x100) m.ship = 0x202;
+		h.console.clear();
+		app.OnEvent({ kTimer, "homewatch", 0, 0, "" });  // HomeShipId unknown in the fake: the next look finds it
+		Tick(app);
+		Open(app);
+		CHECK(h.timers.count("homeswitch"));
+		app.OnEvent({ kTimer, "homeswitch", 0, 0, "" });
+		int back = 0, home = 0;
+		for (const auto& l : h.console) {
+			back += l.find("00000100.cf \"SpaceshipReference.AssignCrew\"") != std::string::npos;
+			home += l.find("MoveCrewToHome") != std::string::npos;
+		}
+		CHECK(back == int(fromFrontier.size()) && home == int(fromFrontier.size()));
+		// the game follows; one of them turns up on the new ship again a little later: put back once more
+		for (auto& m : h.crew)
+			if (m.ship == 0x202 && std::find(fromFrontier.begin(), fromFrontier.end(), m.id) != fromFrontier.end()) m.ship = 0x100;
+		h.console.clear();
+		app.OnEvent({ kTimer, "homeswitch", 0, 0, "" });
+		CHECK(h.console.empty());
+		for (auto& m : h.crew)
+			if (m.id == fromFrontier[0]) m.ship = 0x202;
+		app.OnEvent({ kTimer, "homeswitch", 0, 0, "" });
+		CHECK(h.console.size() == 2 && h.console[0].find("00000100.cf") == 0);
+		// crew that belonged to the new ship before stays; after about 30 s the watch ends
+		for (int i = 0; i < 12; ++i) app.OnEvent({ kTimer, "homeswitch", 0, 0, "" });
+		bool done = false;
+		for (const auto& l : h.logs) done = done || l == "home ship: switch done";
+		CHECK(done);
+	}
+
 int main(int argc, char** argv)
 {
 	g_scratch = argc > 1 ? argv[1] : "scratch";
@@ -1105,6 +1160,7 @@ int main(int argc, char** argv)
 	TestSummonGivesUp();
 	TestLaunchFromGround();
 	TestQueueRemove();
+	TestHomeSwitch();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }

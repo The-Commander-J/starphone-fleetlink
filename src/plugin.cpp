@@ -1417,6 +1417,16 @@ namespace
 			return a_id != 0;
 		}
 
+		uint32_t HomeShipId() override
+		{
+			uint32_t id = 0;
+			auto     get = [&]() {
+				if (auto* s = HomeShip(RE::PlayerCharacter::GetSingleton())) id = s->GetFormID();
+			};
+			Guard("home ship id", 0, get);
+			return id;
+		}
+
 		bool GlobalValue(const std::string& a_editorId, float& a_v) override
 		{
 			auto* g = RE::TESForm::LookupByEditorID<RE::TESGlobal>(a_editorId.c_str());

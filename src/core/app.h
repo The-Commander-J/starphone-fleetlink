@@ -63,6 +63,8 @@ namespace Fleet
 		virtual void Console(const std::string& a_line) = 0;
 		virtual bool FormId(const std::string& a_editorId, uint32_t& a_id) = 0;
 		virtual bool GlobalValue(const std::string&, float&) { return false; }
+		// the player's home ship as the game names it, cheap enough to ask every few seconds (0: not known)
+		virtual uint32_t HomeShipId() { return 0; }
 		virtual void SetTimer(const std::string& a_tag, uint32_t a_ms, bool a_repeat) = 0;  // 0 ms stops it
 		virtual void Dialog(const std::string& a_tag, const std::string& a_title, const std::string& a_text, const std::string& a_button0,
 			const std::string& a_button1) = 0;
@@ -274,6 +276,20 @@ namespace Fleet
 		void                         RestoreRegulars();
 		void                         AwaitSpace(const std::string& a_name);  // from the ground: watch for the start into space
 		void                         CaptureRegulars(uint32_t a_ship);  // who is aboard now becomes its regular crew
+		// a new home ship: the game takes the old home ship's crew along; Fleet Link puts it back on the old ship (and
+		// sends it to where it comes from), and looks again for 30 s (single crew members followed later before)
+		struct HomeSwitch
+		{
+			uint32_t                from = 0, to = 0;
+			std::map<uint32_t, int> crew;  // crew of the old home ship -> times put back
+			int                     looks = 0;
+		};
+		HomeSwitch                   m_switch;
+		uint32_t                     m_lastHome = 0;
+		std::map<uint32_t, uint32_t> m_lastShipOf;  // crew -> ship at the last look (before a switch)
+		void                         StartHomeSwitch(uint32_t a_from, uint32_t a_to);
+		void                         StepHomeSwitch();
+		bool                         Station(uint32_t a_crew, uint32_t a_ship, bool a_sendHome);  // the game's own assignment
 		// game time (GameDaysPassed) of each change Fleet Link keeps, "member:0000ABCD": after loading an older save the
 		// changes made later in the game are dropped, so the phone's character store follows the save
 		std::map<std::string, double> m_time;
