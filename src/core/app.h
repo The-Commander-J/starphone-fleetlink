@@ -282,6 +282,7 @@ namespace Fleet
 		{
 			uint32_t                from = 0, to = 0;
 			std::map<uint32_t, int> crew;  // crew of the old home ship -> times put back
+			std::map<uint32_t, std::string> place;  // where each was seen last (for the log)
 			int                     looks = 0;
 		};
 		HomeSwitch                   m_switch;

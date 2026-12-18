@@ -1130,7 +1130,11 @@ namespace
 		for (auto& m : h.crew)
 			if (m.id == fromFrontier[0]) m.ship = 0x202;
 		app.OnEvent({ kTimer, "homeswitch", 0, 0, "" });
-		CHECK(h.console.size() == 2 && h.console[0].find("00000100.cf") == 0);
+		// put back once more (and, on this look, everyone put back is sent home again: the game's script runs late)
+		CHECK(!h.console.empty() && h.console[0].find("00000100.cf") == 0);
+		int sent = 0;
+		for (const auto& l : h.console) sent += l.find("MoveCrewToHome") != std::string::npos;
+		CHECK(sent >= int(fromFrontier.size()));
 		// crew that belonged to the new ship before stays; after about 30 s the watch ends
 		for (int i = 0; i < 12; ++i) app.OnEvent({ kTimer, "homeswitch", 0, 0, "" });
 		bool done = false;

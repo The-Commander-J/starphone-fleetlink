@@ -1282,8 +1282,19 @@ namespace
 			const auto it = shipOf.find(id);
 			m.ship = it != shipOf.end() ? it->second : 0;
 			if (!m.ship) m.where = placeOf.count(id) ? placeOf[id] : LocationName(a);
-			if (a->perks && a->perks->perkRanks) {
-				for (const auto& pr : *a->perks->perkRanks) {
+			// where they really are (for the log: crew of a parked ship must not stand on the home ship)
+			m.place = std::format("{} ({:08X}{})", LocationName(a), a->parentCell ? a->parentCell->GetFormID() : 0, a->IsDisabled() ? ", disabled" : "");
+			// skills: the actor's own perks; generic crew (specialists) carry theirs on the base form (0.1.75 showed
+			// them without any)
+			std::vector<const RE::PerkRankData*> ranks;
+			if (a->perks && a->perks->perkRanks)
+				for (const auto& pr : *a->perks->perkRanks) ranks.push_back(&pr);
+			if (ranks.empty())
+				if (auto* npc = a->GetNPC())
+					for (const auto& pr : static_cast<RE::BGSPerkRankArray*>(npc)->perks) ranks.push_back(&pr);
+			{
+				for (const auto* prp : ranks) {
+					const auto& pr = *prp;
 					if (!pr.perk || pr.currentRank <= 0) continue;
 					const char* n = pr.perk->GetFullName();
 					if (!n || !*n) continue;

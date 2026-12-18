@@ -83,6 +83,7 @@ namespace Fleet
 		std::string        name;
 		uint32_t           ship = 0;  // the ship they are assigned to (0: none, e.g. an outpost or unassigned)
 		std::string        where;     // outpost / place when not on a ship
+		std::string        place;     // where they are now, with the cell (for the log)
 		std::vector<Skill> skills;
 		bool               dead = false;
 

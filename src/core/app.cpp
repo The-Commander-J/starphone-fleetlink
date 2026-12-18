@@ -2196,6 +2196,24 @@ namespace Fleet
 				m_host.Log("home ship: " + m->name + " back on the old home ship" + (tries > 1 ? " (again: try " + std::to_string(tries) + ")" : ""));
 			}
 		}
+		// the game's own script for the new home ship brings the crew list aboard a little later (OnHomeShipSet ->
+		// LoadCrewInterior, 0.1.75: most of them stood aboard although put back): send them home again once it is done
+		if ((sw.looks == 3 || sw.looks == 7) && m_config.Has(Cmd::kSendHome))
+			for (const auto& [id, tries] : sw.crew)
+				if (const CrewMember* m = Member(id); tries > 0 && m && !m->dead && m->ship == sw.from) {
+					Config::Args a;
+					a.id = id;
+					RunLines(m_config.Lines(Cmd::kSendHome, a));
+				}
+		// for the log: where they are now (only when it changes)
+		for (const auto& [id, tries] : sw.crew)
+			if (const CrewMember* m = Member(id); m && !m->place.empty()) {
+				auto& last = sw.place[id];
+				if (last != m->place) {
+					last = m->place;
+					m_host.Log("home ship: " + m->name + " is at " + m->place);
+				}
+			}
 		if (moved) Refresh(true);
 		if (sw.looks < 12) m_host.SetTimer("homeswitch", 3000, false);  // about 30 s
 		else {
