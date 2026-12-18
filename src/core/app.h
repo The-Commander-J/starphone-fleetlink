@@ -289,6 +289,8 @@ namespace Fleet
 		uint32_t                     m_lastHome = 0;
 		std::map<uint32_t, uint32_t> m_lastShipOf;  // crew -> ship at the last look (before a switch)
 		void                         StartHomeSwitch(uint32_t a_from, uint32_t a_to);
+		void                         ShowHidden();
+		std::set<uint32_t>           m_showing;  // generic crew asked to show, until the game shows them
 		void                         StepHomeSwitch();
 		bool                         Station(uint32_t a_crew, uint32_t a_ship, bool a_sendHome);  // the game's own assignment
 		// game time (GameDaysPassed) of each change Fleet Link keeps, "member:0000ABCD": after loading an older save the

@@ -1142,6 +1142,48 @@ namespace
 		CHECK(done);
 	}
 
+	// generic crew (hired at a bar) of a parked ship: hidden, not sent home; shown again once the ship is the home ship
+	void TestGenericCrew()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "generic";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		h.space.landed = true;
+		CrewMember spec;
+		spec.id = 0x30, spec.name = "Ballistic Weapons Specialist", spec.ship = 0x100, spec.generic = true;
+		h.crew.push_back(spec);
+		App app(h);
+		app.Start();
+		Open(app);
+		// the Razorleaf becomes the home ship; the game takes the specialist along: put back and hidden
+		for (auto& s : h.ships) s.home = s.id == 0x202;
+		for (auto& m : h.crew)
+			if (m.ship == 0x100) m.ship = 0x202;
+		Tick(app);
+		Open(app);
+		h.console.clear();
+		app.OnEvent({ kTimer, "homeswitch", 0, 0, "" });
+		bool hidden = false, sentHome = false;
+		for (const auto& l : h.console) {
+			hidden = hidden || l == "00000030.disable";
+			sentHome = sentHome || (l.find("MoveCrewToHome") != std::string::npos && l.find("00000030") != std::string::npos);
+		}
+		CHECK(hidden && !sentHome);
+		// the game hides them; back to the Frontier as home ship: shown again
+		for (auto& m : h.crew) {
+			if (m.id == 0x30) m.disabled = true;
+			if (m.ship == 0x202) m.ship = 0x100;
+		}
+		for (auto& s : h.ships) s.home = s.id == 0x100;
+		h.console.clear();
+		Open(app);
+		bool shown = false;
+		for (const auto& l : h.console) shown = shown || l == "00000030.enable";
+		CHECK(shown);
+	}
+
 int main(int argc, char** argv)
 {
 	g_scratch = argc > 1 ? argv[1] : "scratch";
@@ -1165,6 +1207,7 @@ int main(int argc, char** argv)
 	TestLaunchFromGround();
 	TestQueueRemove();
 	TestHomeSwitch();
+	TestGenericCrew();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }

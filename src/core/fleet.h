@@ -84,6 +84,7 @@ namespace Fleet
 		uint32_t           ship = 0;  // the ship they are assigned to (0: none, e.g. an outpost or unassigned)
 		std::string        where;     // outpost / place when not on a ship
 		std::string        place;     // where they are now, with the cell (for the log)
+		bool               disabled = false;  // hidden by Fleet Link (generic crew of a parked ship)
 		bool               generic = false;  // hired at a bar (Crew_CrewTypeGeneric): the game cleans them up when sent away
 		std::vector<Skill> skills;
 		bool               dead = false;
@@ -136,10 +137,10 @@ namespace Fleet
 	//   {id} = the ship or crew member, {target} = the contact attacked, {ship} = the ship a crew member goes to,
 	//   {value} = the new distance (metres) or directive (0 jump at shields down, 1 jump at hull breach, 2 no retreat),
 	//   {step} = the distance as Fleet Commander's index (0 = 150 m ... 10 = 2500 m)
-	enum class Cmd { kAttack, kJump, kDistance, kDirective, kAssign, kUnassign, kPilot, kFire, kInventory, kFleetAdd, kFleetRemove, kSummon, kSummonAll, kSettle, kProvoke, kCalm, kStation, kSendHome, kCount };
+	enum class Cmd { kAttack, kJump, kDistance, kDirective, kAssign, kUnassign, kPilot, kFire, kInventory, kFleetAdd, kFleetRemove, kSummon, kSummonAll, kSettle, kProvoke, kCalm, kStation, kSendHome, kUnstation, kHide, kShow, kCount };
 	const char* CmdKey(Cmd a_cmd);
 
-	inline constexpr int kConfigVersion = 21;
+	inline constexpr int kConfigVersion = 22;
 
 	struct Config
 	{

@@ -320,6 +320,7 @@ namespace Fleet
 					for (const auto& m : m_crew)
 						if (!m.dead) m_lastShipOf[m.id] = m.ship;
 				}
+				ShowHidden();
 			}
 			HoldCrew();
 			// what Fleet Commander has set wins over what Fleet Link remembers
@@ -942,6 +943,18 @@ namespace Fleet
 					}
 				}
 			}
+			// off the home ship or a parked ship: the game's own UnassignCrew (the game then handles them as its crew menu does)
+			if (cmd == Cmd::kUnassign && m_config.Has(Cmd::kUnstation))
+				if (const ShipInfo* sh = Ship(a.ship); sh && (sh->home || !sh->fleet) && !sh->waiting) {
+					if (!Run(Cmd::kUnstation, a)) return;
+					NotePilot(a.id, 0);
+					AddBusy(Cmd::kUnassign, a.id, a.ship);
+					m_host.Log("unstation: " + Hex8(a.id) + " off " + sh->name);
+					m_host.Sound("ok");
+					m_menu.open = false;
+					Refresh(true);
+					return;
+				}
 			// the home ship or a parked ship (not in the fleet): the game's own assignment, no Fleet Commander. Crew of a
 			// parked ship goes to where it comes from (else it would stand on the home ship, as if twice there)
 			if (cmd == Cmd::kAssign && m_config.Has(Cmd::kStation))
@@ -2166,11 +2179,35 @@ namespace Fleet
 		const CrewMember* m = Member(a_crew);
 		const bool        generic = m && m->generic;
 		const bool        send = a_sendHome && !generic && m_config.Has(Cmd::kSendHome);
+		const bool        hide = a_sendHome && generic && m_config.Has(Cmd::kHide);
 		if (send) RunLines(m_config.Lines(Cmd::kSendHome, a));
+		if (hide) RunLines(m_config.Lines(Cmd::kHide, a));  // out of sight until their ship is home or in the fleet
 		const ShipInfo* sh = Ship(a_ship);
 		m_host.Log("station: " + Hex8(a_crew) + " on " + (sh ? sh->name : Hex8(a_ship)) +
-				   (send ? ", sent to where they come from" : a_sendHome && generic ? ", generic crew: stays where they are" : ""));
+				   (send ? ", sent to where they come from" : hide ? ", generic crew: hidden until the ship is in use" : ""));
 		return true;
+	}
+
+	// generic crew Fleet Link hid (their ship was parked): back in sight once their ship is the home ship or flies in
+	// the fleet, or they are on no ship at all. Read from the game each time, so it holds after loading a save too
+	void App::ShowHidden()
+	{
+		if (!m_config.Has(Cmd::kShow)) return;
+		for (const auto& m : m_crew) {
+			if (!m.generic || !m.disabled || m.dead) {
+				m_showing.erase(m.id);
+				continue;
+			}
+			const ShipInfo* sh = m.ship ? Ship(m.ship) : nullptr;
+			const bool      inUse = !m.ship || (sh && (sh->home || (sh->fleet && !sh->waiting)));
+			if (!inUse || m_showing.count(m.id)) continue;
+			Config::Args a;
+			a.id = m.id;
+			if (RunLines(m_config.Lines(Cmd::kShow, a))) {
+				m_showing.insert(m.id);
+				m_host.Log("generic crew: " + m.name + " shown again (" + (sh ? sh->name : std::string("no ship")) + ")");
+			}
+		}
 	}
 
 	void App::StartHomeSwitch(uint32_t a_from, uint32_t a_to)
@@ -2301,6 +2338,7 @@ namespace Fleet
 		m_awaitSpace = false;
 		m_lastHome = 0;
 		m_lastShipOf.clear();
+		m_showing.clear();
 		m_switch = {};
 		m_host.SetTimer("homewatch", 0, false);
 		m_host.SetTimer("homeswitch", 0, false);

@@ -134,6 +134,9 @@ namespace Fleet
 		case Cmd::kCalm: return "calm";
 		case Cmd::kStation: return "station";
 		case Cmd::kSendHome: return "send_home";
+		case Cmd::kUnstation: return "unstation";
+		case Cmd::kHide: return "hide";
+		case Cmd::kShow: return "show";
 		default: return "";
 		}
 	}
@@ -227,6 +230,14 @@ namespace Fleet
 			   ";   Crew macht; sonst stuende sie auf deinem Heimatschiff. Wer dir gerade folgt, bleibt bei dir\n"
 			   ";   crew of a parked ship to where they come from, as the game does for dismissed crew; active followers stay\n"
 			   "send_home = cqf {form:SQ_PlayerShip} \"SQ_PlayerShipScript.MoveCrewToHome\" {id}\n"
+			   "; Crew vom Heimatschiff oder einem abgestellten Schiff nehmen: die Grundfunktion des Spiels (leer = Fleet Commander)\n"
+			   ";   take crew off the home ship or a parked ship: the game's own UnassignCrew (empty = Fleet Commander)\n"
+			   "unstation = {ship}.cf \"ObjectReference.UnassignCrew\" {id}\n"
+			   "; angeheuerte Spezialisten eines abgestellten Schiffs: ausgeblendet statt heimgeschickt (das Spiel gaebe sie dort\n"
+			   ";   wieder frei), eingeblendet, sobald ihr Schiff Heimatschiff ist oder in der Flotte fliegt\n"
+			   ";   generic crew of a parked ship: hidden instead of sent home, shown again once their ship is home or in the fleet\n"
+			   "hide = {id}.disable\n"
+			   "show = {id}.enable\n"
 			   "fire = cqf {form:FC_QUST_Manager} \"FC_Script_FleetManager.FireCrewMember\" {id}\n"
 			   "; Schiff in die aktive Flotte / aus ihr heraus (Fleet Commander nimmt dabei die Crew vom Schiff)\n"
 			   ";   ship into / out of the active fleet (Fleet Commander takes the crew off the ship)\n"
