@@ -13,6 +13,7 @@ StarPhone Fleet Link 0.1.0: Taktikkarte, Flotte und Crewboard auf dem StarPhone 
 - Neues Heimatschiff: Die Crew des alten bleibt dort (das Spiel nähme sie mit) und geht an ihren Ursprungsort; Fleet Link prüft 30 Sekunden lang nach. Das neue Heimatschiff erscheint sofort in der App
 - Angeheuerte Spezialisten abgestellter Schiffe werden ausgeblendet statt heimgeschickt und erscheinen wieder, sobald ihr Schiff Heimatschiff ist oder in der Flotte fliegt
 - Crew vom Heimatschiff oder einem abgestellten Schiff nehmen: mit der Grundfunktion des Spiels
+- Fleet Commander ist optional: ohne ihn wird Fleet Link zum Crew-Management für alle Schiffe (Zuteilen, Abziehen, Heimatschiff-Wechsel mit Spielfunktionen); Flottenfunktionen, Pilot und Feuern werden dann ausgeblendet
 - Änderungen folgen dem Spielstand: was nach dem geladenen Speicherstand geändert wurde, gilt nach dem Laden nicht mehr
 - English / Deutsch
 

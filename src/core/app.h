@@ -115,6 +115,9 @@ namespace Fleet
 		std::string T(const char* a_de, const char* a_en) const { return German() ? a_de : a_en; }
 
 		void LoadConfig();
+		void DetectFleetCommander();
+		bool   m_fc = true, m_fcKnown = false;  // Fleet Commander installed (true until asked)
+		Config m_configAll;                     // the ini as read (m_config without Fleet Commander's commands if it is missing)
 		bool LoadCharacter();  // false: no character
 		void SaveCharacter();
 		void Refresh(bool a_ships);  // the map (and the ships and crew) from the game

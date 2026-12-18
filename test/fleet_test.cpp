@@ -45,7 +45,7 @@ namespace
 	{
 		std::string                        page, dialogTag, dialogText, lastSound;
 		std::map<std::string, std::string> store[2];
-		bool                               character = true, german = true, ctrl = false;
+		bool                               character = true, german = true, ctrl = false, fc = true;
 		SpaceView                          space;
 		std::vector<ShipInfo>              ships;
 		std::vector<CrewMember>            crew;
@@ -103,7 +103,7 @@ namespace
 		bool FormId(const std::string& a_edid, uint32_t& id) override
 		{
 			// Fleet Commander's quest and the game's Health
-			id = a_edid == "FC_QUST_Manager" ? 0x01000806u : a_edid == "Health" ? 0x000002D4u : a_edid == "SQ_PlayerShip" ? 0x000174A2u : 0u;
+			id = a_edid == "FC_QUST_Manager" ? (fc ? 0x01000806u : 0u) : a_edid == "Health" ? 0x000002D4u : a_edid == "SQ_PlayerShip" ? 0x000174A2u : 0u;
 			return id != 0;
 		}
 		void SetTimer(const std::string& t, uint32_t ms, bool) override { timers[t] = ms; }
@@ -1184,6 +1184,54 @@ namespace
 		CHECK(shown);
 	}
 
+	// without Fleet Commander: no fleet (every ship but the home ship parked), no pilot, fire or fleet commands; crew
+	// goes onto any ship through the game's own functions
+	void TestNoFleetCommander()
+	{
+		FakeHost h;
+		h.fc = false;
+		const auto dir = g_scratch / "nofc";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		App app(h);
+		app.Start();
+		Open(app);
+		bool noted = false;
+		for (const auto& l : h.logs) noted = noted || l.find("fleet commander: not found") != std::string::npos;
+		CHECK(noted);
+		CHECK(!app.CurrentConfig().Has(Cmd::kPilot) && !app.CurrentConfig().Has(Cmd::kFire) && !app.CurrentConfig().Has(Cmd::kFleetAdd));
+		CHECK(app.CurrentConfig().Has(Cmd::kStation) && app.CurrentConfig().Has(Cmd::kAttack));
+		int fleet = 0;
+		for (const auto& s : app.Ships()) fleet += s.fleet;
+		CHECK(fleet == 1);  // the home ship
+		Key(app, kDown);
+		Key(app, kEnter);
+		CHECK(app.CurrentView() == App::View::kBoard);
+		Key(app, kDown);
+		Key(app, kEnter);  // Andromeda Kepler (Piloting), free
+		CHECK(app.MenuOpen());
+		const auto items = app.MenuItems();
+		int  razor = -1;
+		bool fire = false, hawkOpen = false;
+		for (int i = 0; i < int(items.size()); ++i) {
+			const auto& [label, on] = items[std::size_t(i)];
+			if (label.find("Razorleaf") != std::string::npos) razor = i;
+			if (label.find("Starhawk") != std::string::npos) hawkOpen = on;
+			fire = fire || label.find("Feuern") != std::string::npos;
+		}
+		CHECK(!fire && hawkOpen && razor > 0);
+		for (int i = 0; i < 20 && app.MenuSelection() != razor; ++i) Key(app, kDown);
+		h.console.clear();
+		Key(app, kEnter);
+		bool station = false, pilot = false;
+		for (const auto& l : h.console) {
+			station = station || l.find("SpaceshipReference.AssignCrew\" 00000015") != std::string::npos;
+			pilot = pilot || l.find("FC_") != std::string::npos || l.find("01000806") != std::string::npos;
+		}
+		CHECK(station && !pilot);
+	}
+
 int main(int argc, char** argv)
 {
 	g_scratch = argc > 1 ? argv[1] : "scratch";
@@ -1208,6 +1256,7 @@ int main(int argc, char** argv)
 	TestQueueRemove();
 	TestHomeSwitch();
 	TestGenericCrew();
+	TestNoFleetCommander();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }

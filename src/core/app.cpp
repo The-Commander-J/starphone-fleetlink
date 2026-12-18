@@ -118,12 +118,40 @@ namespace Fleet
 		for (int c = 0; c < int(Cmd::kCount); ++c)
 			if (m_config.Has(Cmd(c))) have += std::string(have.empty() ? "" : ", ") + CmdKey(Cmd(c));
 		m_host.Log("commands set up: " + (have.empty() ? std::string("none") : have));
+		m_configAll = m_config;
+		m_fcKnown = false;
+	}
+
+	// Fleet Commander is optional: without it, every command that names one of its forms (FC_...) is left out, so
+	// its menu entries and fields go away and every ship takes crew through the game's own functions. Asked once
+	// the game's forms are there (a character is loaded)
+	void App::DetectFleetCommander()
+	{
+		uint32_t   id = 0;
+		const bool fc = m_host.FormId("FC_QUST_Manager", id) && id;
+		if (m_fcKnown && fc == m_fc) return;
+		m_fcKnown = true;
+		m_fc = fc;
+		m_config = m_configAll;
+		if (fc) {
+			m_host.Log("fleet commander: found (" + Hex8(id) + "), fleet functions on");
+			return;
+		}
+		std::string off;
+		for (int c = 0; c < int(Cmd::kCount); ++c) {
+			auto it = m_config.commands.find(CmdKey(Cmd(c)));
+			if (it == m_config.commands.end() || it->second.find("FC_") == std::string::npos) continue;
+			off += std::string(off.empty() ? "" : ", ") + CmdKey(Cmd(c));
+			it->second.clear();
+		}
+		m_host.Log("fleet commander: not found, crew management only (off: " + (off.empty() ? std::string("nothing") : off) + ")");
 	}
 
 	// ---- per character: what Fleet Link set for each ship (Fleet Commander does not tell) ----
 
 	bool App::LoadCharacter()
 	{
+		DetectFleetCommander();
 		std::string text;
 		if (!m_host.StoreGet(kCharacter, "fleet", text)) {
 			// none saved yet, or no character: a write tells them apart
@@ -300,6 +328,9 @@ namespace Fleet
 				m_host.KnownCrew(known);
 			}
 			m_host.Ships(m_ships, m_crew);
+			// without Fleet Commander there is no active fleet: every ship but the home ship is parked
+			if (!m_fc)
+				for (auto& sh : m_ships) sh.fleet = sh.home, sh.waiting = false;
 			if (m_charLoaded) {
 				bool added = false;
 				for (const auto& m : m_crew)
@@ -328,6 +359,7 @@ namespace Fleet
 				if (s.home) continue;
 				// added or taken out through Fleet Link (Fleet Commander does not tell which ships are in its fleet)
 				if (const auto it = m_member.find(s.id); it != m_member.end()) s.fleet = it->second != 0, s.waiting = it->second == 2;
+				if (!m_fc) s.fleet = s.waiting = false;
 				// the pilot Fleet Link set, while that person is still aboard
 				if (!s.pilot)
 					if (const auto it = m_pilotOf.find(s.id); it != m_pilotOf.end() && it->second)
@@ -699,7 +731,8 @@ namespace Fleet
 			}
 			if (escorts.empty()) {
 				MenuItem none;
-				none.button.label = T("Keine Begleitschiffe im All", "No escorts in space");
+				none.button.label = m_fc ? T("Keine Begleitschiffe im All", "No escorts in space")
+				                         : T("Ohne Fleet Commander keine Flotte", "No fleet without Fleet Commander");
 				none.button.enabled = false;
 				m_menu.items.push_back(none);
 			}
@@ -1059,7 +1092,8 @@ namespace Fleet
 		// 6 out of the active fleet, 7 into it
 		if (a_ship.home) return { 5 };
 		if (a_ship.waiting) return { 5, 6 };
-		return a_ship.fleet ? std::vector<int>{ 5, 0, 1, 6 } : std::vector<int>{ 5, 7 };
+		if (!a_ship.fleet) return m_config.Has(Cmd::kFleetAdd) ? std::vector<int>{ 5, 7 } : std::vector<int>{ 5 };
+		return { 5, 0, 1, 6 };
 	}
 
 	std::vector<Field> App::ShipFields(const ShipInfo& a_ship, bool a_map) const
@@ -1516,7 +1550,7 @@ namespace Fleet
 				add(T("Vom Schiff nehmen", "Take off the ship"), Act::kUnassign, m->id, ship->id);
 				lock(off);
 				// the seat on the same ship: no transfer
-				if (!ship->home && ship->pilot != m->id && m->CanPilot()) add(T("Als Pilot einsetzen", "Make pilot"), Act::kPilot, m->id, ship->id);
+				if (!ship->home && ship->pilot != m->id && m->CanPilot() && m_config.Has(Cmd::kPilot)) add(T("Als Pilot einsetzen", "Make pilot"), Act::kPilot, m->id, ship->id);
 			}
 			add(T("Fähigkeiten", "Skills"), Act::kSkills, m->id, 0);
 			add(T("Inventar", "Inventory"), Act::kInventory, m->id, 0);
@@ -1535,8 +1569,10 @@ namespace Fleet
 						m_menu.items.back().button.right = T("gesperrt", "locked");
 					}
 				}
-			add(T("Feuern", "Fire"), Act::kFire, m->id, 0, true);
-			lock(off);
+			if (m_config.Has(Cmd::kFire)) {
+				add(T("Feuern", "Fire"), Act::kFire, m->id, 0, true);
+				lock(off);
+			}
 			break;
 		}
 		case BoardCard::kAdd: {
@@ -2406,17 +2442,17 @@ namespace Fleet
 		// the fleet: each ship's state
 		{
 			Tile t;
-			t.title = T("Flotte", "Fleet");
+			t.title = m_fc ? T("Flotte", "Fleet") : T("Schiffe", "Ships");
 			t.preview = 1;
 			int n = 0;
 			for (const auto* sh : FleetShips()) {
-				if (!sh->fleet) continue;
+				if (!sh->fleet && m_fc) continue;
 				++n;
 				TileShip ts;
 				ts.name = sh->name;
 				ts.hull = sh->hull;
 				ts.shield = sh->shield;
-				ts.noPilot = !sh->home && !sh->pilot;
+				ts.noPilot = !sh->home && !sh->pilot && sh->fleet;
 				ts.warn = !sh->home && m_settings.shieldWarn && sh->shield >= 0 && sh->shield < 0.02f;
 				if (!sh->home) {
 					const Directive d = DirectiveOf(sh->id);
