@@ -342,11 +342,20 @@ namespace
 
 	// the quests whose aliases hold a reference (ExtraAliasInstanceArray, 0x80). Its layout is not known for this game
 	// version: the words of the extra and the blocks they point to (two levels) are searched for quest forms
-	std::vector<std::uint32_t> AliasQuests(const RE::TESForm* a_ref)
+	// the aliases holding a reference (ExtraAliasInstanceArray, 0x80): each quest with the alias name, when it can be
+	// read (empty if not). The layout is not known for this game version: the words of the extra and the blocks they
+	// point to (two levels) are searched for quest forms; the name is a string beside the quest (in the same block, or
+	// in a block the neighbouring words point to: the alias)
+	struct AliasRef
 	{
-		std::vector<std::uint32_t> out;
-		const std::uint8_t*        extra = nullptr;
-		auto                       find = [&]() {
+		std::uint32_t quest = 0;
+		std::string   name;
+	};
+	std::vector<AliasRef> AliasQuests(const RE::TESForm* a_ref)
+	{
+		std::vector<AliasRef> out;
+		const std::uint8_t*   extra = nullptr;
+		auto                  find = [&]() {
 			void* list = *reinterpret_cast<void* const*>(reinterpret_cast<const std::uint8_t*>(a_ref) + 0xC8);
 			if (!list) return;
 			using fn_t = void* (*)(void*, std::uint8_t);
@@ -354,16 +363,41 @@ namespace
 		};
 		if (!Quiet(find) || !extra) return out;
 		auto plausible = [](std::uintptr_t q) { return q >= 0x10000 && q <= 0x7FFFFFFFFFFF && !(q & 7); };
-		auto quest = [&](std::uintptr_t q) {
-			if (!plausible(q)) return false;
-			bool hit = false;
+		auto questId = [&](std::uintptr_t q) -> std::uint32_t {
+			if (!plausible(q)) return 0;
+			std::uint32_t id = 0;
 			auto check = [&]() {
 				auto* f = reinterpret_cast<RE::TESForm*>(q);
-				const auto id = f->GetFormID();
-				hit = id && RE::TESForm::LookupByID(id) == f && f->GetFormType() == RE::FormType::kQUST;
-				if (hit && std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
+				const auto fid = f->GetFormID();
+				if (fid && RE::TESForm::LookupByID(fid) == f && f->GetFormType() == RE::FormType::kQUST) id = fid;
 			};
-			return Quiet(check) && hit;
+			Quiet(check);
+			return id;
+		};
+		// an identifier-like string (an alias name) held as a BSFixedString in the block's first words
+		auto nameIn = [&](std::uintptr_t a_block) -> std::string {
+			if (!plausible(a_block)) return {};
+			for (std::size_t o = 0; o <= 0x30; o += 8) {
+				char buf[48]{};
+				auto read = [&]() {
+					const char* c = reinterpret_cast<const RE::BSFixedString*>(a_block + o)->c_str();
+					if (!c) return;
+					for (std::size_t k = 0; k < sizeof(buf) - 1 && c[k]; ++k) buf[k] = c[k];
+				};
+				if (!Quiet(read)) continue;
+				const std::size_t n = std::strlen(buf);
+				if (n < 4 || n >= sizeof(buf) - 1) continue;
+				bool ok = true;
+				for (std::size_t k = 0; k < n; ++k) ok = ok && (std::isalnum(static_cast<unsigned char>(buf[k])) || buf[k] == '_');
+				if (ok) return buf;
+			}
+			return {};
+		};
+		auto word = [&](const std::uint8_t* a_block, std::ptrdiff_t a_off) -> std::uintptr_t {
+			std::uintptr_t q = 0;
+			if (a_off < 0) return 0;
+			auto peek = [&]() { q = *reinterpret_cast<const std::uintptr_t*>(a_block + a_off); };
+			return Quiet(peek) ? q : 0;
 		};
 		std::function<void(const std::uint8_t*, std::size_t, std::size_t, int)> scan;
 		scan = [&](const std::uint8_t* a_block, std::size_t a_from, std::size_t a_size, int a_depth) {
@@ -371,7 +405,16 @@ namespace
 				std::uintptr_t q = 0;
 				auto           peek = [&]() { q = *reinterpret_cast<const std::uintptr_t*>(a_block + off); };
 				if (!Quiet(peek)) return;
-				if (quest(q) || a_depth >= 2 || !plausible(q)) continue;
+				if (const auto id = questId(q)) {
+					std::string name = nameIn(reinterpret_cast<std::uintptr_t>(a_block));
+					if (name.empty()) name = nameIn(word(a_block, std::ptrdiff_t(off) + 8));
+					if (name.empty()) name = nameIn(word(a_block, std::ptrdiff_t(off) - 8));
+					bool dup = false;
+					for (const auto& e : out) dup = dup || (e.quest == id && e.name == name);
+					if (!dup) out.push_back({ id, name });
+					continue;
+				}
+				if (a_depth >= 2 || !plausible(q)) continue;
 				scan(reinterpret_cast<const std::uint8_t*>(q), 0, a_depth == 0 ? 0x80 : 0x30, a_depth + 1);
 			}
 		};
@@ -1196,7 +1239,12 @@ namespace
 		for (const auto& [id, name] : g_escorts)
 			if (std::find(shipIds.begin(), shipIds.end(), id) == shipIds.end()) shipIds.push_back(id);
 		// the player's other ships: ships (generic base forms) with a crew list, so they can join the active fleet
-		std::vector<std::pair<std::uint32_t, bool>> candidates;  // ship, in SQ_PlayerShip's aliases
+		struct Candidate
+		{
+			std::uint32_t id = 0;
+			bool          inQuest = false, named = false, listed = false;  // in SQ_PlayerShip's aliases; their names read; PlayerShips / HomeShip
+		};
+		std::vector<Candidate> candidates;
 		for (const auto rid : g_crewRefs) {
 			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(rid);
 			if (!ref || ref->IsDeleted() || std::find(shipIds.begin(), shipIds.end(), rid) != shipIds.end()) continue;
@@ -1204,23 +1252,31 @@ namespace
 			if (!base || base->GetFormType() != RE::FormType::kGBFM) continue;
 			// the player's ships are in SQ_PlayerShip's aliases (PlayerShips, HomeShip); a ship from a quest or one sold
 			// keeps its crew list but is not (decided below, once the aliases can be read on any ship)
-			const auto quests = AliasQuests(ref);
-			const bool listed = std::find(quests.begin(), quests.end(), 0x000174A2u) != quests.end();
-			static std::set<std::uint32_t> told;
-			if (told.insert(rid).second) {
-				std::string q;
-				for (const auto id : quests) q += std::format(" {:08X}", id);
-				REX::INFO("ship {:08X} '{}': alias quests{}{}{}", rid, RefName(ref), q.empty() ? " none" : q.c_str(), listed ? " (player ship)" : "",
-					ref->IsDisabled() ? ", disabled" : "");
+			const auto aliases = AliasQuests(ref);
+			bool       inQuest = false, named = false, listed = false;
+			std::string q;
+			for (const auto& a : aliases) {
+				q += std::format(" {:08X}{}{}", a.quest, a.name.empty() ? "" : ":", a.name);
+				if (a.quest != 0x000174A2u) continue;
+				inQuest = true;
+				if (!a.name.empty()) named = true;
+				if (a.name == "PlayerShips" || a.name == "HomeShip") listed = true;
 			}
-			candidates.push_back({ rid, listed });
+			static std::set<std::uint32_t> told;
+			if (told.insert(rid).second)
+				REX::INFO("ship {:08X} '{}': aliases{}{}", rid, RefName(ref), q.empty() ? " none" : q.c_str(), ref->IsDisabled() ? ", disabled" : "");
+			candidates.push_back({ rid, inQuest, named, listed });
 		}
 		{
-			const bool known = std::any_of(candidates.begin(), candidates.end(), [](const auto& c) { return c.second; });
+			// by alias name once PlayerShips or HomeShip is read on any ship (another alias of it, such as a ship for
+			// sale or a quest's ship, is not the player's); else by the quest; else every ship
+			bool byName = false, byQuest = false;
+			for (const auto& c : candidates) byName = byName || c.listed, byQuest = byQuest || c.inQuest;  // a name that matches: the names are read right
+			const bool known = byName || byQuest;
 			std::string out;
-			for (const auto& [rid, listed] : candidates) {
-				if (!known || listed) shipIds.push_back(rid);
-				else out += std::format(" {:08X}", rid);
+			for (const auto& c : candidates) {
+				if (byName ? c.listed : byQuest ? c.inQuest : true) shipIds.push_back(c.id);
+				else out += std::format(" {:08X}", c.id);
 			}
 			static std::string toldOut = "-";
 			if (out != toldOut) {
