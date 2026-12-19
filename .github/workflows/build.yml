@@ -59,6 +59,7 @@ jobs:
         with:
           name: FleetTest-pictures
           path: ${{ runner.temp }}/fleet-scratch/*.png
+          retention-days: 3
 
       - name: package
         shell: pwsh
@@ -73,6 +74,7 @@ jobs:
         with:
           name: StarPhoneFleetLink
           path: out
+          retention-days: 3
 
       - name: release (main branch)
         # every build of main updates the release of the version in xmake.lua (the tag is made by the release)
