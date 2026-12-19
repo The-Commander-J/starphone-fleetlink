@@ -1414,34 +1414,15 @@ namespace
 			m.place = std::format("{} ({:08X}{})", LocationName(a), a->parentCell ? a->parentCell->GetFormID() : 0, a->IsDisabled() ? ", disabled" : "");
 			// skills: the actor's own perks; generic crew (specialists) carry theirs on the base form (0.1.75 showed
 			// them without any)
-			std::vector<const RE::PerkRankData*> ranks;
-			if (a->perks && a->perks->perkRanks)
-				for (const auto& pr : *a->perks->perkRanks) ranks.push_back(&pr);
-			// none on the actor: the base form, its face NPC chain and its template (generic crew are made from
-			// templates); the first with perks counts
-			std::string tried;
-			if (ranks.empty()) {
-				std::vector<RE::TESNPC*> bases;
-				if (auto* npc = a->GetNPC()) {
-					for (auto* n = npc; n && bases.size() < 6; n = n->faceNPC) bases.push_back(n);
-					for (std::size_t i = 0; i < bases.size() && bases.size() < 10; ++i)
-						if (auto* t = static_cast<RE::TESActorBaseData*>(bases[i])->baseTemplateForm; t && t->GetFormType() == RE::FormType::kNPC_)
-							if (std::find(bases.begin(), bases.end(), static_cast<RE::TESNPC*>(t)) == bases.end()) bases.push_back(static_cast<RE::TESNPC*>(t));
-				}
-				for (auto* n : bases) {
-					const auto& perks = static_cast<RE::BGSPerkRankArray*>(n)->perks;
-					tried += std::format(" {:08X}:{}", n->GetFormID(), perks.size());
-					if (ranks.empty())
-						for (const auto& pr : perks) ranks.push_back(&pr);
-				}
-			}
-			{
-				for (const auto* prp : ranks) {
+			// skills from a list of perk ranks (only skills: not the game's helper perks, "Player Weapon Mod Perk", "WIP ...")
+			std::string seen;  // for the log: the perk names looked at
+			auto parse = [&](const std::vector<const RE::PerkRankData*>& a_ranks) {
+				for (const auto* prp : a_ranks) {
 					const auto& pr = *prp;
-					if (!pr.perk || pr.currentRank <= 0) continue;
+					if (!pr.perk) continue;
 					const char* n = pr.perk->GetFullName();
-					if (!n || !*n) continue;
-					// skills only: not the game's helper perks ("Player Weapon Mod Perk", "WIP Carry Capacity")
+					if (seen.size() < 200) seen += std::format(" '{}':{}", n ? n : "", int(pr.currentRank));
+					if (pr.currentRank <= 0 || !n || !*n) continue;
 					const std::string_view pn = n;
 					if (pn.find("Perk") != std::string_view::npos || pn.find("WIP") != std::string_view::npos) continue;
 					Fleet::Skill sk;
@@ -1450,13 +1431,38 @@ namespace
 					sk.role = Fleet::RoleOf(sk.name);
 					m.skills.push_back(sk);
 				}
+			};
+			// the actor's own perks first; the game keeps only some of them while the actor is not loaded (0.1.85: three
+			// helper perks, no skill), so without a skill there: the base form, its face NPC chain and its template
+			// (generic crew are made from templates); the first that gives skills counts
+			std::vector<const RE::PerkRankData*> ranks;
+			if (a->perks && a->perks->perkRanks)
+				for (const auto& pr : *a->perks->perkRanks) ranks.push_back(&pr);
+			parse(ranks);
+			std::string tried;
+			if (m.skills.empty()) {
+				std::vector<RE::TESNPC*> bases;
+				if (auto* npc = a->GetNPC()) {
+					for (auto* n = npc; n && bases.size() < 6; n = n->faceNPC) bases.push_back(n);
+					for (std::size_t i = 0; i < bases.size() && bases.size() < 10; ++i)
+						if (auto* t = static_cast<RE::TESActorBaseData*>(bases[i])->baseTemplateForm; t && t->GetFormType() == RE::FormType::kNPC_)
+							if (std::find(bases.begin(), bases.end(), static_cast<RE::TESNPC*>(t)) == bases.end()) bases.push_back(static_cast<RE::TESNPC*>(t));
+				}
+				for (auto* n : bases) {
+					if (!m.skills.empty()) break;
+					const auto&                          perks = static_cast<RE::BGSPerkRankArray*>(n)->perks;
+					std::vector<const RE::PerkRankData*> list;
+					for (const auto& pr : perks) list.push_back(&pr);
+					tried += std::format(" {:08X}:{}", n->GetFormID(), perks.size());
+					parse(list);
+				}
 			}
 			{
 				// for the log: crew without any skill, once each, with the forms looked at
 				static std::set<std::uint32_t> noSkill;
 				if (m.skills.empty() && noSkill.insert(id).second && noSkill.size() <= 20)
-					REX::INFO("skills of {:08X} '{}': none found (actor perks {}, bases{})", id, m.name,
-						a->perks && a->perks->perkRanks ? int(a->perks->perkRanks->size()) : -1, tried.empty() ? std::string(" -") : tried);
+					REX::INFO("skills of {:08X} '{}': none found (actor perks {}, bases{}; perks{})", id, m.name,
+						a->perks && a->perks->perkRanks ? int(a->perks->perkRanks->size()) : -1, tried.empty() ? std::string(" -") : tried, seen);
 			}
 			if (!loggedPerks && !m.skills.empty()) {
 				loggedPerks = true;

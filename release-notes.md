@@ -17,6 +17,7 @@ StarPhone Fleet Link 0.1.0: Taktikkarte, Flotte und Crewboard auf dem StarPhone 
 - Crewboard: verfügbare Crew getrennt nach „nicht zugewiesen“ (oben) und „auf Außenposten“ (unten, mit Außenposten); alle Kacheln der Startseite gleich durchscheinend
 - Nur Schiffe aus der Schiffsliste des Spiels erscheinen (Quest-Schiffe und verkaufte Schiffe nicht mehr)
 - Fähigkeiten der Crew bleiben sichtbar, auch wenn das Spiel sie gerade nicht liefert (zuletzt gelesene Werte, mit dem Charakter gespeichert)
+- Der Pilot eines abgestellten Schiffs bleibt Pilot, wenn Fleet Link ihn nach einem Heimatschiff-Wechsel zurück an Bord bringt
 - Änderungen folgen dem Spielstand: was nach dem geladenen Speicherstand geändert wurde, gilt nach dem Laden nicht mehr
 - English / Deutsch
 

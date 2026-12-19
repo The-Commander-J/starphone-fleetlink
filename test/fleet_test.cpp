@@ -1256,6 +1256,55 @@ namespace
 		CHECK(kept);
 	}
 
+	// a parked ship's pilot stays its pilot when the game takes them along to a new home ship and Fleet Link puts them
+	// back (0.1.85: the pilot had to be set again)
+	void TestPilotKeptOnSwitch()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "pilotkept";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		h.space = {};
+		h.space.landed = true;
+		App app(h);
+		app.Start();
+		Open(app);
+		Key(app, kDown);
+		Key(app, kEnter);
+		Key(app, kDown);
+		Key(app, kEnter);  // Andromeda Kepler: pilot of the Razorleaf
+		const auto items = app.MenuItems();
+		int razor = -1;
+		for (int i = 0; i < int(items.size()); ++i)
+			if (items[std::size_t(i)].first.find("Razorleaf") != std::string::npos) razor = i;
+		for (int i = 0; i < 20 && app.MenuSelection() != razor; ++i) Key(app, kDown);
+		Key(app, kEnter);
+		for (auto& m : h.crew)
+			if (m.id == 0x15) m.ship = 0x202;
+		Open(app);
+		auto pilotOfRazor = [&]() {
+			for (const auto& s : app.Ships())
+				if (s.id == 0x202) return s.pilot;
+			return 0u;
+		};
+		CHECK(pilotOfRazor() == 0x15);
+		// the Razorleaf becomes the home ship and the Frontier again: the game takes Andromeda along, Fleet Link puts her back
+		for (auto& s : h.ships) s.home = s.id == 0x202;
+		Tick(app);
+		Open(app);
+		for (auto& s : h.ships) s.home = s.id == 0x100;
+		for (auto& m : h.crew)
+			if (m.id == 0x15) m.ship = 0x100;
+		Tick(app);
+		Open(app);
+		app.OnEvent({ kTimer, "homeswitch", 0, 0, "" });
+		for (auto& m : h.crew)
+			if (m.id == 0x15) m.ship = 0x202;
+		Open(app);
+		CHECK(pilotOfRazor() == 0x15);
+	}
+
 int main(int argc, char** argv)
 {
 	g_scratch = argc > 1 ? argv[1] : "scratch";
@@ -1282,6 +1331,7 @@ int main(int argc, char** argv)
 	TestGenericCrew();
 	TestNoFleetCommander();
 	TestSkillCache();
+	TestPilotKeptOnSwitch();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }

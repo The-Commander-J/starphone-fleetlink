@@ -1414,7 +1414,7 @@ namespace Fleet
 		if (const uint32_t p = it->second.pilot)
 			if (parked) {
 				// no one flies a parked ship: aboard as crew; Fleet Link keeps them as its pilot for the next time in the fleet
-				if (free(p)) Station(p, ship, true);
+				if (free(p) && Station(p, ship, true)) NotePilot(p, ship);
 			} else if (free(p)) {
 				Config::Args a;
 				a.id = p, a.ship = ship;
@@ -2244,7 +2244,9 @@ namespace Fleet
 		Config::Args a;
 		a.id = a_crew, a.ship = a_ship;
 		if (!Run(Cmd::kStation, a)) return false;
-		NotePilot(a_crew, 0);
+		// their seat goes, unless this is the ship they fly (put back after a home switch, or a parked ship's crew
+		// restored: Fleet Link keeps them as its pilot there)
+		if (const auto it = m_pilotOf.find(a_ship); it == m_pilotOf.end() || uint32_t(it->second) != a_crew) NotePilot(a_crew, 0);
 		// generic crew (hired at a bar) is not sent away: the game takes them for crew for hire there and lets them go
 		// (0.1.76: the Ballistic Weapons Specialist was free again after a switch)
 		const CrewMember* m = Member(a_crew);
