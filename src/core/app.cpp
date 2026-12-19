@@ -169,6 +169,7 @@ namespace Fleet
 		m_regulars.clear();
 		m_known.clear();
 		m_pilotOf.clear();
+		m_skillCache.clear();
 		m_time.clear();
 		float      nowF = 0.0f;
 		const bool knowNow = m_host.GlobalValue("GameDaysPassed", nowF);
@@ -188,6 +189,16 @@ namespace Fleet
 		const auto j = nlohmann::json::parse(text, nullptr, false);
 		if (j.is_object()) {
 			try {
+				if (j.contains("skills") && j["skills"].is_object())
+					for (const auto& [k, v] : j["skills"].items()) {
+						const uint32_t id = ParseHex(k);
+						if (!id || !v.is_array()) continue;
+						std::vector<Skill> list;
+						for (const auto& e : v)
+							if (e.is_array() && e.size() == 3 && e[0].is_string() && e[1].is_number_integer() && e[2].is_number_integer())
+								list.push_back({ e[0].get<std::string>(), e[1].get<int>(), Role(std::clamp(e[2].get<int>(), 0, kRoleCount - 1)) });
+						if (!list.empty()) m_skillCache[id] = std::move(list);
+					}
 				if (j.contains("picture") && j["picture"].is_object())
 					for (const auto& [k, v] : j["picture"].items())
 						if (const uint32_t id = ParseHex(k); id && v.is_string()) m_picture[id] = v.get<std::string>();
@@ -267,6 +278,12 @@ namespace Fleet
 			j["regulars"][Hex8(id)] = { { "pilot", Hex8(r.pilot) }, { "crew", crew } };
 			if (const auto it = m_time.find("regulars:" + Hex8(id)); it != m_time.end()) j["regulars"][Hex8(id)]["t"] = it->second;
 		}
+		j["skills"] = nlohmann::json::object();
+		for (const auto& [id, list] : m_skillCache) {
+			nlohmann::json a = nlohmann::json::array();
+			for (const auto& sk : list) a.push_back({ sk.name, sk.rank, int(sk.role) });
+			j["skills"][Hex8(id)] = a;
+		}
 		const std::string text = j.dump();
 		m_host.StoreSet(kCharacter, "fleet", &text);
 	}
@@ -328,6 +345,19 @@ namespace Fleet
 				m_host.KnownCrew(known);
 			}
 			m_host.Ships(m_ships, m_crew);
+			// skills: the game gives a crew member's perks only while it has them loaded (specialists lost theirs after
+			// a while and had them again once moved); the last skills read stand in until it gives them again
+			bool learnt = false;
+			for (auto& m : m_crew) {
+				if (!m.skills.empty()) {
+					auto& c = m_skillCache[m.id];
+					bool  same = c.size() == m.skills.size();
+					for (std::size_t i = 0; same && i < c.size(); ++i) same = c[i].name == m.skills[i].name && c[i].rank == m.skills[i].rank;
+					if (!same) c = m.skills, learnt = true;
+				} else if (const auto it = m_skillCache.find(m.id); it != m_skillCache.end())
+					m.skills = it->second;
+			}
+			if (learnt) SaveCharacter();  // kept with the character: after loading, before the game gives them
 			// without Fleet Commander there is no active fleet: every ship but the home ship is parked
 			if (!m_fc)
 				for (auto& sh : m_ships) sh.fleet = sh.home, sh.waiting = false;

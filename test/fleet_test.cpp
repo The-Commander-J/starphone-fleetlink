@@ -1232,6 +1232,30 @@ namespace
 		CHECK(station && !pilot);
 	}
 
+	// the game gives a crew member's skills only while loaded: the last ones read stand in, also after a new start
+	void TestSkillCache()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "skills";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		{
+			App app(h);
+			app.Start();
+			Open(app);
+		}
+		for (auto& m : h.crew)
+			if (m.id == 0x14) m.skills.clear();
+		App app(h);
+		app.Start();
+		Open(app);
+		bool kept = false;
+		for (const auto& m : app.Crew())
+			if (m.id == 0x14) kept = !m.skills.empty() && m.skills[0].name == "Shield Systems" && m.skills[0].rank == 3;
+		CHECK(kept);
+	}
+
 int main(int argc, char** argv)
 {
 	g_scratch = argc > 1 ? argv[1] : "scratch";
@@ -1257,6 +1281,7 @@ int main(int argc, char** argv)
 	TestHomeSwitch();
 	TestGenericCrew();
 	TestNoFleetCommander();
+	TestSkillCache();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }

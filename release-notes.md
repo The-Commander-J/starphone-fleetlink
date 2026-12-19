@@ -16,6 +16,7 @@ StarPhone Fleet Link 0.1.0: Taktikkarte, Flotte und Crewboard auf dem StarPhone 
 - Fleet Commander ist optional: ohne ihn wird Fleet Link zum Crew-Management für alle Schiffe (Zuteilen, Abziehen, Heimatschiff-Wechsel mit Spielfunktionen); Flottenfunktionen, Pilot und Feuern werden dann ausgeblendet
 - Crewboard: verfügbare Crew getrennt nach „nicht zugewiesen“ (oben) und „auf Außenposten“ (unten, mit Außenposten); alle Kacheln der Startseite gleich durchscheinend
 - Nur Schiffe aus der Schiffsliste des Spiels erscheinen (Quest-Schiffe und verkaufte Schiffe nicht mehr)
+- Fähigkeiten der Crew bleiben sichtbar, auch wenn das Spiel sie gerade nicht liefert (zuletzt gelesene Werte, mit dem Charakter gespeichert)
 - Änderungen folgen dem Spielstand: was nach dem geladenen Speicherstand geändert wurde, gilt nach dem Laden nicht mehr
 - English / Deutsch
 

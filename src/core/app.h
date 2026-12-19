@@ -313,6 +313,7 @@ namespace Fleet
 		SpaceView               m_space;
 		std::vector<ShipInfo>   m_ships;
 		std::vector<CrewMember> m_crew;
+		std::map<uint32_t, std::vector<Skill>> m_skillCache;  // crew -> the skills last read (the game gives them only while loaded)
 
 		// the start page
 		int  m_tile = 0;
