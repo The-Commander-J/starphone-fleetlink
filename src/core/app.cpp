@@ -1500,6 +1500,11 @@ namespace Fleet
 		for (const auto& m : m_crew)
 			if (!m.dead && !m.ship) list.push_back(&m);
 		byRole(list);
+		// unassigned first, then the crew on outposts (by outpost)
+		std::stable_sort(list.begin(), list.end(), [](const CrewMember* a, const CrewMember* b) {
+			if (a->outpost != b->outpost) return !a->outpost;
+			return a->outpost && a->where < b->where;
+		});
 		for (const auto* m : list) free.cards.push_back({ BoardCard::kCrew, m->id });
 		out.push_back(free);
 		for (const auto* s : FleetShips()) {
@@ -2469,11 +2474,12 @@ namespace Fleet
 			Tile t;
 			t.title = T("Crewboard", "Crew board");
 			t.preview = 2;
-			int all = 0, free = 0;
+			int all = 0, free = 0, outposts = 0;
 			for (const auto& m : m_crew)
-				if (!m.dead) ++all, free += m.ship ? 0 : 1;
+				if (!m.dead) ++all, free += !m.ship && !m.outpost, outposts += m.outpost;
 			t.count = std::to_string(all) + " Crew";
-			t.lines.push_back({ std::to_string(free) + T(" ohne Schiff", " without a ship"), "", Rgb{ 236, 236, 230 } });
+			t.lines.push_back({ std::to_string(free) + T(" nicht zugewiesen", " unassigned"), "", Rgb{ 236, 236, 230 } });
+			if (outposts) t.lines.push_back({ std::to_string(outposts) + T(" auf Außenposten", " on outposts"), "", Rgb{ 236, 236, 230 } });
 			for (const auto* sh : FleetShips())
 				if (!sh->home && sh->fleet && !sh->pilot) t.lines.push_back({ sh->name + T(": kein Pilot", ": no pilot"), "", Ink::kYellow });
 			s.tiles.push_back(t);
@@ -2503,10 +2509,10 @@ namespace Fleet
 			s.mapRing = float(DistanceOf(escorts.empty() ? 0 : escorts.front()->id));
 			// the live board: the crew without a ship, then each ship of the fleet
 			MiniColumn none;
-			none.title = T("Ohne Schiff", "No ship");
+			none.title = T("Nicht zugewiesen", "Unassigned");
 			none.free = true;
 			for (const auto& m : m_crew)
-				if (!m.dead && !m.ship) none.crew.push_back({ m.name, false });
+				if (!m.dead && !m.ship && !m.outpost) none.crew.push_back({ m.name, false });
 			s.board.push_back(none);
 			for (const auto* sh : FleetShips()) {
 				if (!sh->fleet || s.board.size() >= 5) continue;
@@ -2836,6 +2842,11 @@ namespace Fleet
 					cd.pilot = ship && ship->pilot == m->id;
 					cd.sub = SkillLine(*m, cd.pilot);
 					g = cd.pilot ? -1 : int(m->MainRole());
+					// the crew column: unassigned above, on outposts below (with the outpost)
+					if (!ship) {
+						g = m->outpost ? 101 : 100;
+						if (m->outpost && !m->where.empty()) cd.sub = m->where + " · " + cd.sub;
+					}
 					break;
 				}
 				case BoardCard::kNeedPilot:
@@ -2853,12 +2864,16 @@ namespace Fleet
 					cd.name = T("Voll besetzt", "Full");
 				}
 				if (g != group || col.groups.empty()) {
-					col.groups.push_back({ g >= 0 ? RoleName(Role(g)) : std::string(), {} });
+					col.groups.push_back({ g == 100 ? T("NICHT ZUGEWIESEN", "UNASSIGNED")
+					                       : g == 101 ? T("AUF AUSSENPOSTEN", "ON OUTPOSTS")
+					                       : g >= 0   ? RoleName(Role(g))
+					                                  : std::string(),
+						{} });
 					group = g;
 				}
 				col.groups.back().second.push_back(cd);
 			}
-			if (col.groups.empty() && col.crew) col.groups.push_back({ T("NIEMAND OHNE SCHIFF", "NOBODY WITHOUT A SHIP"), {} });
+			if (col.groups.empty() && col.crew) col.groups.push_back({ T("NIEMAND NICHT ZUGEWIESEN", "NOBODY UNASSIGNED"), {} });
 			s.columns.push_back(col);
 		}
 		s.first = m_first;

@@ -85,7 +85,8 @@ namespace Fleet
 		std::string        where;     // outpost / place when not on a ship
 		std::string        place;     // where they are now, with the cell (for the log)
 		bool               disabled = false;  // hidden by Fleet Link (generic crew of a parked ship)
-		bool               generic = false;  // hired at a bar (Crew_CrewTypeGeneric): the game cleans them up when sent away
+		bool               generic = false;
+		bool               outpost = false;  // on no ship, assigned to an outpost (where names it)  // hired at a bar (Crew_CrewTypeGeneric): the game cleans them up when sent away
 		std::vector<Skill> skills;
 		bool               dead = false;
 

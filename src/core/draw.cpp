@@ -829,8 +829,9 @@ namespace Fleet
 			c.Fill(x, y, tw, th, sel ? Rgb{ 26, 37, 50 } : kPanelBg, 0.92f);
 			// the picture: the whole tile (map, board), the head of the fleet tile at the map's height
 			const int pich = i == 1 ? ph : th - bar;
-			c.Fill(x, y + bar, tw, pich, kTileArtBg);
 			const bool art = i == 1 && !FleetArt().Empty();
+			// the backdrop shows through every tile as through the fleet tile's lower part; only a picture is solid
+			if (art) c.Fill(x, y + bar, tw, pich, kTileArtBg);
 			if (art) {
 				c.Cover(FleetArt(), x, y + bar, tw, pich);
 				ArtOverlay(c, s, x, y + bar, tw, pich);
@@ -938,7 +939,7 @@ namespace Fleet
 			const int ph = row ? int(float(th) * (stack ? 0.3f : 0.36f)) : stack ? th - std::max(2, int(3 * s)) : int(float(th) * 0.5f);
 			const int pw = row ? tw : int(float(tw) * (stack ? 0.46f : 0.4f));
 			const int px = x, py = y + std::max(2, int(3 * s));
-			c.Fill(px, py, pw, ph, Rgb{ 12, 17, 23 });
+			c.Fill(px, py, pw, ph, kTileArtBg, 0.4f);  // the backdrop shows through, as in the rest of the tile
 			const float pcx = float(px) + float(pw) / 2, pcy = float(py) + float(ph) / 2;
 			const float a = t.enabled ? 1.0f : 0.35f;
 			auto        A = [&](Rgb col) { return Mix(kPanelBg, col, a); };

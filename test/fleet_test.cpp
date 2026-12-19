@@ -218,7 +218,7 @@ namespace
 		add(0x13, "Jessamine Griffin", 0x201, { Sk("Piloting", 2), Sk("Energy Weapon Systems", 2) });
 		add(0x14, "Shield Systems Specialist", 0, { Sk("Shield Systems", 3) });
 		add(0x15, "Andromeda Kepler", 0, { Sk("Piloting", 1), Sk("Astrodynamics", 2), Sk("Botany", 3) });
-		add(0x16, "Lin", 0, { Sk("Outpost Engineering", 4), Sk("Geology", 2) }, "Outpost Ninhursag");
+		add(0x16, "Lin", 0, { Sk("Outpost Engineering", 4), Sk("Geology", 2) }, "Outpost Ninhursag");		h.crew.back().outpost = true;
 	}
 
 	void Select(App& a, uint32_t id)

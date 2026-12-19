@@ -340,6 +340,24 @@ namespace
 
 	bool InGame(std::uintptr_t a_p) { return a_p >= g_sc.lo && a_p < g_sc.hi; }
 
+	// the owner of a reference (ExtraOwnership, 0x1F: the form after the extra's header), checked against the form
+	// table; nullptr: none or not readable
+	RE::TESForm* OwnerOf(const RE::TESForm* a_ref)
+	{
+		RE::TESForm* owner = nullptr;
+		auto         read = [&]() {
+			void* list = *reinterpret_cast<void* const*>(reinterpret_cast<const std::uint8_t*>(a_ref) + 0xC8);
+			if (!list) return;
+			using fn_t = void* (*)(void*, std::uint8_t);
+			auto* extra = reinterpret_cast<const std::uint8_t*>(reinterpret_cast<fn_t>(kFindExtra.address())(list, 0x1F));
+			if (!extra) return;
+			auto* f = *reinterpret_cast<RE::TESForm* const*>(extra + 0x18);
+			if (f && RE::TESForm::LookupByID(f->GetFormID()) == f) owner = f;
+		};
+		Quiet(read);
+		return owner;
+	}
+
 	// a native function of a script type: its object (vtable in the game) names itself at +0x10 / +0x18
 	RE::BSScript::NF_util::NativeFunctionBase* FindNative(const char* a_type, const char* a_name)
 	{
@@ -1161,7 +1179,18 @@ namespace
 			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(rid);
 			if (!ref || ref->IsDeleted() || std::find(shipIds.begin(), shipIds.end(), rid) != shipIds.end()) continue;
 			const auto* base = ref->GetBaseObject().get();
-			if (base && base->GetFormType() == RE::FormType::kGBFM) shipIds.push_back(rid);
+			if (!base || base->GetFormType() != RE::FormType::kGBFM) continue;
+			// not the player's: owned by someone else (disabled is only logged: parked ships may be put away by the game)
+			auto*             owner = OwnerOf(ref);
+			const auto*       pbase = player->GetBaseObject().get();
+			const std::string oname = owner ? std::string(owner->GetFormEditorID() ? owner->GetFormEditorID() : "") : std::string();
+			const bool        mine = !owner || owner == player || owner == pbase || oname == "PlayerFaction";
+			const bool        off = ref->IsDisabled();
+			static std::set<std::uint32_t> told;
+			if (told.insert(rid).second)
+				REX::INFO("ship {:08X} '{}': owner {:08X} '{}' type {:02X}{}{}", rid, RefName(ref), owner ? owner->GetFormID() : 0, oname,
+					owner ? std::uint32_t(owner->GetFormType()) : 0, off ? ", disabled" : "", mine ? "" : ", left out");
+			if (mine) shipIds.push_back(rid);
 		}
 		auto take = [&](std::uint32_t a_id) -> RE::Actor* {
 			auto* a = RE::TESForm::LookupByID<RE::Actor>(a_id);
@@ -1282,6 +1311,7 @@ namespace
 			const auto it = shipOf.find(id);
 			m.ship = it != shipOf.end() ? it->second : 0;
 			if (!m.ship) m.where = placeOf.count(id) ? placeOf[id] : LocationName(a);
+			m.outpost = !m.ship && placeOf.count(id) > 0;
 			{
 				static RE::BGSKeyword* genericKw = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("Crew_CrewTypeGeneric");
 				m.generic = genericKw && a->HasKeyword(genericKw);
