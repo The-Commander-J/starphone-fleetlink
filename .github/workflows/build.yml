@@ -1,9 +1,17 @@
 name: build
 
+# one run per commit (push only: a pull request of a branch of this repository builds with its push, which halves the
+# minutes); text-only changes build nothing; a newer push of the same branch cancels the run still going
 on:
   push:
-  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write  # builds of main publish the release ZIP
@@ -25,6 +33,12 @@ jobs:
         uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: "latest"
+
+      - name: xmake packages (cached)
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/.xmake/packages
+          key: xmake-${{ runner.os }}-${{ hashFiles('xmake.lua', 'lib/commonlibsf/xmake.lua') }}
 
       - name: config
         run: xmake config -y --mode=releasedbg --toolchain=msvc
