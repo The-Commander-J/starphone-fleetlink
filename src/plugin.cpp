@@ -340,22 +340,43 @@ namespace
 
 	bool InGame(std::uintptr_t a_p) { return a_p >= g_sc.lo && a_p < g_sc.hi; }
 
-	// the owner of a reference (ExtraOwnership, 0x1F: the form after the extra's header), checked against the form
-	// table; nullptr: none or not readable
-	RE::TESForm* OwnerOf(const RE::TESForm* a_ref)
+	// the quests whose aliases hold a reference (ExtraAliasInstanceArray, 0x80). Its layout is not known for this game
+	// version: the words of the extra and the blocks they point to (two levels) are searched for quest forms
+	std::vector<std::uint32_t> AliasQuests(const RE::TESForm* a_ref)
 	{
-		RE::TESForm* owner = nullptr;
-		auto         read = [&]() {
+		std::vector<std::uint32_t> out;
+		const std::uint8_t*        extra = nullptr;
+		auto                       find = [&]() {
 			void* list = *reinterpret_cast<void* const*>(reinterpret_cast<const std::uint8_t*>(a_ref) + 0xC8);
 			if (!list) return;
 			using fn_t = void* (*)(void*, std::uint8_t);
-			auto* extra = reinterpret_cast<const std::uint8_t*>(reinterpret_cast<fn_t>(kFindExtra.address())(list, 0x1F));
-			if (!extra) return;
-			auto* f = *reinterpret_cast<RE::TESForm* const*>(extra + 0x18);
-			if (f && RE::TESForm::LookupByID(f->GetFormID()) == f) owner = f;
+			extra = reinterpret_cast<const std::uint8_t*>(reinterpret_cast<fn_t>(kFindExtra.address())(list, 0x80));
 		};
-		Quiet(read);
-		return owner;
+		if (!Quiet(find) || !extra) return out;
+		auto plausible = [](std::uintptr_t q) { return q >= 0x10000 && q <= 0x7FFFFFFFFFFF && !(q & 7); };
+		auto quest = [&](std::uintptr_t q) {
+			if (!plausible(q)) return false;
+			bool hit = false;
+			auto check = [&]() {
+				auto* f = reinterpret_cast<RE::TESForm*>(q);
+				const auto id = f->GetFormID();
+				hit = id && RE::TESForm::LookupByID(id) == f && f->GetFormType() == RE::FormType::kQUST;
+				if (hit && std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
+			};
+			return Quiet(check) && hit;
+		};
+		std::function<void(const std::uint8_t*, std::size_t, std::size_t, int)> scan;
+		scan = [&](const std::uint8_t* a_block, std::size_t a_from, std::size_t a_size, int a_depth) {
+			for (std::size_t off = a_from; off < a_size; off += 8) {
+				std::uintptr_t q = 0;
+				auto           peek = [&]() { q = *reinterpret_cast<const std::uintptr_t*>(a_block + off); };
+				if (!Quiet(peek)) return;
+				if (quest(q) || a_depth >= 2 || !plausible(q)) continue;
+				scan(reinterpret_cast<const std::uint8_t*>(q), 0, a_depth == 0 ? 0x80 : 0x30, a_depth + 1);
+			}
+		};
+		scan(extra, 0x18, 0x48, 0);
+		return out;
 	}
 
 	// a native function of a script type: its object (vtable in the game) names itself at +0x10 / +0x18
@@ -1175,22 +1196,38 @@ namespace
 		for (const auto& [id, name] : g_escorts)
 			if (std::find(shipIds.begin(), shipIds.end(), id) == shipIds.end()) shipIds.push_back(id);
 		// the player's other ships: ships (generic base forms) with a crew list, so they can join the active fleet
+		std::vector<std::pair<std::uint32_t, bool>> candidates;  // ship, in SQ_PlayerShip's aliases
 		for (const auto rid : g_crewRefs) {
 			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(rid);
 			if (!ref || ref->IsDeleted() || std::find(shipIds.begin(), shipIds.end(), rid) != shipIds.end()) continue;
 			const auto* base = ref->GetBaseObject().get();
 			if (!base || base->GetFormType() != RE::FormType::kGBFM) continue;
-			// not the player's: owned by someone else (disabled is only logged: parked ships may be put away by the game)
-			auto*             owner = OwnerOf(ref);
-			const auto*       pbase = player->GetBaseObject().get();
-			const std::string oname = owner ? std::string(owner->GetFormEditorID() ? owner->GetFormEditorID() : "") : std::string();
-			const bool        mine = !owner || owner == player || owner == pbase || oname == "PlayerFaction";
-			const bool        off = ref->IsDisabled();
+			// the player's ships are in SQ_PlayerShip's aliases (PlayerShips, HomeShip); a ship from a quest or one sold
+			// keeps its crew list but is not (decided below, once the aliases can be read on any ship)
+			const auto quests = AliasQuests(ref);
+			const bool listed = std::find(quests.begin(), quests.end(), 0x000174A2u) != quests.end();
 			static std::set<std::uint32_t> told;
-			if (told.insert(rid).second)
-				REX::INFO("ship {:08X} '{}': owner {:08X} '{}' type {:02X}{}{}", rid, RefName(ref), owner ? owner->GetFormID() : 0, oname,
-					owner ? std::uint32_t(owner->GetFormType()) : 0, off ? ", disabled" : "", mine ? "" : ", left out");
-			if (mine) shipIds.push_back(rid);
+			if (told.insert(rid).second) {
+				std::string q;
+				for (const auto id : quests) q += std::format(" {:08X}", id);
+				REX::INFO("ship {:08X} '{}': alias quests{}{}{}", rid, RefName(ref), q.empty() ? " none" : q.c_str(), listed ? " (player ship)" : "",
+					ref->IsDisabled() ? ", disabled" : "");
+			}
+			candidates.push_back({ rid, listed });
+		}
+		{
+			const bool known = std::any_of(candidates.begin(), candidates.end(), [](const auto& c) { return c.second; });
+			std::string out;
+			for (const auto& [rid, listed] : candidates) {
+				if (!known || listed) shipIds.push_back(rid);
+				else out += std::format(" {:08X}", rid);
+			}
+			static std::string toldOut = "-";
+			if (out != toldOut) {
+				toldOut = out;
+				REX::INFO("ships: {}", known ? (out.empty() ? std::string("every ship is the player's") : "not the player's (left out):" + out)
+				                             : std::string("the player's ship list cannot be read; every ship with a crew list counts"));
+			}
 		}
 		auto take = [&](std::uint32_t a_id) -> RE::Actor* {
 			auto* a = RE::TESForm::LookupByID<RE::Actor>(a_id);
