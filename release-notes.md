@@ -1,0 +1,23 @@
+StarPhone Fleet Link 0.1.0: Taktikkarte, Flotte und Crewboard auf dem StarPhone Pro Max.
+
+- Startseite mit Kacheln Taktikkarte, Flotte, Crewboard und Optionen
+- Taktikkarte in Echtzeit (bis 3 km): Schiffe, Stationen und Fracht, Höhe über / unter dir, wer wen angreift, Schildwarnung; ferne Kontakte mit Signalrauschen
+- Angriffsbefehle für die ganze Flotte oder einzelne Schiffe; neutrale Ziele nur mit deaktivierten Sicherheitsprotokollen
+- Frachtinhalt mit Gewicht und Wert
+- Flotte mit Pilot, Crew, Hülle und Schild; Crewboard nach Rollen mit Fähigkeiten als Sterne, Spalten gleiten weich zur Seite
+- Fleet Commander: Distanz (150 bis 2500 m), Direktive für die ganze Flotte, Rückzug per GRV Sprung, Crew zuteilen und abziehen, Pilot einsetzen, Feuern; Distanz und Direktive werden aus dem Spiel gelesen
+- Schiffe über das Handy zur aktiven Flotte hinzufügen und entfernen, mit Stammcrew, die beim Zurückkommen wieder an Bord geht (auch die Crew, die beim ersten Hinzufügen schon an Bord ist)
+- Am Boden hinzugefügte Schiffe warten, bis du im All bist; dann nimmt Fleet Commander sie auf, Pilot und Stammcrew gehen an Bord und das Schiff kommt zu dir
+- Crew-Transfer-Sperre: Crew der aktiven Flotte und des Heimatschiffs wechselt nur gelandet oder an einer Station angedockt; angedockt an einem Begleitschiff nur zwischen den beiden
+- Eigene Crew für jedes Schiff: Crew auf dem Heimatschiff oder einem abgestellten Schiff wird mit der Grundfunktion des Spiels zugeteilt (ohne Fleet Commander). Crew abgestellter Schiffe geht an ihren Ursprungsort statt auf dem Heimatschiff zu stehen
+- Neues Heimatschiff: Die Crew des alten bleibt dort (das Spiel nähme sie mit) und geht an ihren Ursprungsort; Fleet Link prüft 30 Sekunden lang nach. Das neue Heimatschiff erscheint sofort in der App
+- Angeheuerte Spezialisten abgestellter Schiffe werden ausgeblendet statt heimgeschickt und erscheinen wieder, sobald ihr Schiff Heimatschiff ist oder in der Flotte fliegt
+- Crew vom Heimatschiff oder einem abgestellten Schiff nehmen: mit der Grundfunktion des Spiels
+- Fleet Commander ist optional: ohne ihn wird Fleet Link zum Crew-Management für alle Schiffe (Zuteilen, Abziehen, Heimatschiff-Wechsel mit Spielfunktionen); Flottenfunktionen, Pilot und Feuern werden dann ausgeblendet
+- Crewboard: verfügbare Crew getrennt nach „nicht zugewiesen“ (oben) und „auf Außenposten“ (unten, mit Außenposten); alle Kacheln der Startseite gleich durchscheinend
+- Nur Schiffe aus der Schiffsliste des Spiels erscheinen (Quest-Schiffe und verkaufte Schiffe nicht mehr)
+- Fähigkeiten der Crew bleiben sichtbar, auch wenn das Spiel sie gerade nicht liefert (zuletzt gelesene Werte, mit dem Charakter gespeichert)
+- Änderungen folgen dem Spielstand: was nach dem geladenen Speicherstand geändert wurde, gilt nach dem Laden nicht mehr
+- English / Deutsch
+
+Installation: ZIP in den Starfield-Ordner entpacken oder mit MO2 / Vortex installieren.

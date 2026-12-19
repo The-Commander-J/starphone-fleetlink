@@ -1,0 +1,95 @@
+name: build
+
+# one run per commit (push only: a pull request of a branch of this repository builds with its push, which halves the
+# minutes); text-only changes build nothing; a newer push of the same branch cancels the run still going
+on:
+  push:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write  # builds of main publish the release ZIP
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      # the branch's commit, not the merge: config and build see the same (its version counts its commits)
+      FLEETLINK_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0  # all commits: the version counts them
+
+      - name: setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "latest"
+
+      - name: xmake packages (cached)
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/.xmake/packages
+          key: xmake-${{ runner.os }}-${{ hashFiles('xmake.lua', 'lib/commonlibsf/xmake.lua') }}
+
+      - name: config
+        run: xmake config -y --mode=releasedbg --toolchain=msvc
+
+      - name: build
+        run: xmake build -y -vD StarPhoneFleetLink
+
+      - name: test
+        shell: pwsh
+        run: |
+          xmake build -y FleetTest
+          $exe = Get-ChildItem build -Recurse -Filter FleetTest.exe | Select-Object -First 1
+          & $exe.FullName "$env:RUNNER_TEMP/fleet-scratch" "C:\Windows\Fonts\bahnschrift.ttf"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: test pictures
+        uses: actions/upload-artifact@v4
+        with:
+          name: FleetTest-pictures
+          path: ${{ runner.temp }}/fleet-scratch/*.png
+
+      - name: package
+        shell: pwsh
+        run: |
+          $root = "out/Data/SFSE/Plugins"
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Get-ChildItem build -Recurse -Include StarPhoneFleetLink.dll,StarPhoneFleetLink.pdb | Copy-Item -Destination $root
+          Get-ChildItem -Recurse out
+
+      - name: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: StarPhoneFleetLink
+          path: out
+
+      - name: release (main branch)
+        # every build of main updates the release of the version in xmake.lua (the tag is made by the release)
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Select-String -Path xmake.lua -Pattern 'set_version\("([^"]+)"\)').Matches[0].Groups[1].Value
+          $tag = "v$version"
+          $zip = "StarPhoneFleetLink-$tag.zip"
+          Get-ChildItem out -Recurse -Filter *.pdb | Remove-Item
+          Compress-Archive -Path out/Data -DestinationPath $zip
+          gh release view $tag --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zip --clobber --repo "${{ github.repository }}"
+          } else {
+            gh release create $tag $zip --target "${{ github.sha }}" --title "StarPhone Fleet Link $tag" --notes-file release-notes.md --repo "${{ github.repository }}"
+          }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
