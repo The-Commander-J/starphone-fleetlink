@@ -306,6 +306,11 @@ namespace Fleet
 		std::map<uint32_t, RosterEntry> m_roster;  // crew -> where
 		int                             m_rosterTick = 0;
 		void                            KeepRoster();
+		// the game gives created forms (ships built or bought, hired crew: FFxxxxxx) new form IDs with each load; what
+		// Fleet Link keeps per character is found again by the names saved with it
+		std::map<uint32_t, std::string> m_names;  // id -> ship or crew name, as last seen
+		bool                            m_remap = false;  // after loading the character: once the lists are read
+		void                            Remap();
 		void                         ShowHidden();
 		std::set<uint32_t>           m_showing;  // generic crew asked to show, until the game shows them
 		void                         StepHomeSwitch();

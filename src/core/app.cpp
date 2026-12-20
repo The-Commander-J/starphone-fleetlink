@@ -170,6 +170,8 @@ namespace Fleet
 		m_known.clear();
 		m_pilotOf.clear();
 		m_skillCache.clear();
+		m_names.clear();
+		m_remap = true;
 		m_time.clear();
 		float      nowF = 0.0f;
 		const bool knowNow = m_host.GlobalValue("GameDaysPassed", nowF);
@@ -189,6 +191,9 @@ namespace Fleet
 		const auto j = nlohmann::json::parse(text, nullptr, false);
 		if (j.is_object()) {
 			try {
+				if (j.contains("names") && j["names"].is_object())
+					for (const auto& [k, v] : j["names"].items())
+						if (const uint32_t id = ParseHex(k); id && v.is_string()) m_names[id] = v.get<std::string>();
 				if (j.contains("skills") && j["skills"].is_object())
 					for (const auto& [k, v] : j["skills"].items()) {
 						const uint32_t id = ParseHex(k);
@@ -278,6 +283,27 @@ namespace Fleet
 			j["regulars"][Hex8(id)] = { { "pilot", Hex8(r.pilot) }, { "crew", crew } };
 			if (const auto it = m_time.find("regulars:" + Hex8(id)); it != m_time.end()) j["regulars"][Hex8(id)]["t"] = it->second;
 		}
+		{
+			// the names of every created form kept here (FFxxxxxx: a new ID after loading, found again by name)
+			std::set<uint32_t> ids;
+			auto add = [&](uint32_t a_id) {
+				if (a_id >= 0xFF000000u) ids.insert(a_id);
+			};
+			for (const auto& [id, v] : m_distance) add(id);
+			for (const auto& [id, v] : m_directive) add(id);
+			for (const auto& [id, v] : m_picture) add(id);
+			for (const auto& [id, v] : m_member) add(id);
+			for (const auto& [id, v] : m_pilotOf) add(id), add(uint32_t(v));
+			for (const auto& [id, v] : m_known) add(id);
+			for (const auto& [id, r] : m_regulars) {
+				add(id), add(r.pilot);
+				for (const auto c : r.crew) add(c);
+			}
+			for (const auto& [id, v] : m_skillCache) add(id);
+			j["names"] = nlohmann::json::object();
+			for (const auto id : ids)
+				if (const auto it = m_names.find(id); it != m_names.end() && !it->second.empty()) j["names"][Hex8(id)] = it->second;
+		}
 		j["skills"] = nlohmann::json::object();
 		for (const auto& [id, list] : m_skillCache) {
 			nlohmann::json a = nlohmann::json::array();
@@ -345,6 +371,11 @@ namespace Fleet
 				m_host.KnownCrew(known);
 			}
 			m_host.Ships(m_ships, m_crew);
+			// after loading: the kept IDs of created forms found again by name, before anything uses them
+			if (m_charLoaded && m_remap && !m_ships.empty()) {
+				m_remap = false;
+				Remap();
+			}
 			// skills: the game gives a crew member's perks only while it has them loaded (specialists lost theirs after
 			// a while and had them again once moved); the last skills read stand in until it gives them again
 			bool learnt = false;
@@ -357,6 +388,8 @@ namespace Fleet
 				} else if (const auto it = m_skillCache.find(m.id); it != m_skillCache.end())
 					m.skills = it->second;
 			}
+			for (const auto& sh : m_ships) m_names[sh.id] = sh.name;
+			for (const auto& m : m_crew) m_names[m.id] = m.name;
 			if (learnt) SaveCharacter();  // kept with the character: after loading, before the game gives them
 			// without Fleet Commander there is no active fleet: every ship but the home ship is parked
 			if (!m_fc)
@@ -2269,6 +2302,75 @@ namespace Fleet
 		m_host.Log("station: " + Hex8(a_crew) + " on " + (sh ? sh->name : Hex8(a_ship)) +
 				   (send ? ", sent to where they come from" : hide ? ", generic crew: hidden until the ship is in use" : ""));
 		return true;
+	}
+
+	// after loading: created forms (FFxxxxxx) have new form IDs. Each kept ID that the game no longer has is found again
+	// by its saved name, among the ships or the crew now (only a name that is unique there), and every map follows
+	void App::Remap()
+	{
+		std::set<uint32_t>                           now;
+		std::map<std::string, std::vector<uint32_t>> shipsByName, crewByName;
+		for (const auto& sh : m_ships) now.insert(sh.id), shipsByName[sh.name].push_back(sh.id);
+		for (const auto& m : m_crew) now.insert(m.id), crewByName[m.name].push_back(m.id);
+		std::map<uint32_t, uint32_t> to;
+		std::set<uint32_t>           taken;
+		int                          unsure = 0;
+		for (const auto& [old, name] : m_names) {
+			if (old < 0xFF000000u || now.count(old) || name.empty()) continue;
+			const auto s = shipsByName.find(name);
+			const auto c = crewByName.find(name);
+			const bool inShips = s != shipsByName.end(), inCrew = c != crewByName.end();
+			const std::vector<uint32_t>* hits = inShips ? &s->second : inCrew ? &c->second : nullptr;
+			if (!hits || hits->size() != 1 || (inShips && inCrew)) {
+				++unsure;
+				continue;
+			}
+			const uint32_t id = hits->front();
+			if (m_names.count(id) || !taken.insert(id).second) {  // the new ID was kept itself, or found twice: not sure
+				++unsure;
+				continue;
+			}
+			to[old] = id;
+		}
+		if (to.empty()) {
+			if (unsure) m_host.Log("remap: " + std::to_string(unsure) + " kept IDs not found again (name not unique or gone)");
+			return;
+		}
+		auto map1 = [&](uint32_t a_id) {
+			const auto it = to.find(a_id);
+			return it == to.end() ? a_id : it->second;
+		};
+		auto keys = [&](auto& a_map) {
+			std::remove_reference_t<decltype(a_map)> out;
+			for (auto& [k, v] : a_map) out[map1(k)] = std::move(v);
+			a_map = std::move(out);
+		};
+		keys(m_distance), keys(m_directive), keys(m_picture), keys(m_member), keys(m_known), keys(m_skillCache);
+		keys(m_pilotOf);
+		for (auto& [ship, pilot] : m_pilotOf) pilot = int(map1(uint32_t(pilot)));
+		keys(m_regulars);
+		for (auto& [ship, r] : m_regulars) {
+			r.pilot = map1(r.pilot);
+			for (auto& c : r.crew) c = map1(c);
+		}
+		{
+			std::map<std::string, double> t;
+			for (const auto& [k, v] : m_time) {
+				const auto colon = k.find(':');
+				if (colon == std::string::npos) t[k] = v;
+				else t[k.substr(0, colon + 1) + Hex8(map1(ParseHex(k.substr(colon + 1))))] = v;
+			}
+			m_time = std::move(t);
+		}
+		std::string list;
+		for (const auto& [old, id] : to) {
+			if (list.size() < 400) list += " " + m_names[old] + " " + Hex8(old) + "->" + Hex8(id) + ",";
+			m_names[id] = m_names[old];
+			m_names.erase(old);
+		}
+		m_host.Log("remap: " + std::to_string(to.size()) + " IDs new after loading, found by name:" + list +
+				   (unsure ? " (" + std::to_string(unsure) + " not found again)" : std::string()));
+		SaveCharacter();
 	}
 
 	// the crew of the home ship and the parked ships as last seen; whoever the game takes off without the player (a

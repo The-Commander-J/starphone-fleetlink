@@ -1345,6 +1345,38 @@ namespace
 		CHECK(h.console.empty());
 	}
 
+	// after loading, created forms have new IDs: what is kept per character is found again by name
+	void TestRemapAfterLoad()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "remap";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		h.space = {};
+		h.space.landed = true;
+		for (auto& m : h.crew) {
+			if (m.id == 0x15) m.ship = 0x202;
+			if (m.id == 0x14) m.skills.clear();
+		}
+		h.store[kCharacter]["fleet"] =
+			R"({"pilot":{"FF000202":4278190101},"skills":{"FF000014":[["Shield Systems",3,2]]},)"
+			R"("names":{"FF000202":"Razorleaf","FF000015":"Andromeda Kepler","FF000014":"Shield Systems Specialist"}})";
+		App app(h);
+		app.Start();
+		Open(app);
+		uint32_t pilot = 0;
+		for (const auto& s : app.Ships())
+			if (s.id == 0x202) pilot = s.pilot;
+		CHECK(pilot == 0x15);
+		bool skills = false;
+		for (const auto& m : app.Crew())
+			if (m.id == 0x14) skills = !m.skills.empty();
+		CHECK(skills);
+		const auto saved = h.store[kCharacter]["fleet"];
+		CHECK(saved.find("FF000202") == std::string::npos && saved.find("00000202") != std::string::npos);
+	}
+
 int main(int argc, char** argv)
 {
 	g_scratch = argc > 1 ? argv[1] : "scratch";
@@ -1373,6 +1405,7 @@ int main(int argc, char** argv)
 	TestSkillCache();
 	TestPilotKeptOnSwitch();
 	TestRefitRoster();
+	TestRemapAfterLoad();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }
