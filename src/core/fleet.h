@@ -100,6 +100,7 @@ namespace Fleet
 	{
 		uint32_t    id = 0;
 		std::string name;
+		uint32_t    base = 0;        // its base form (a refit at the shipyard makes a new one)
 		bool        home = false;    // the player's home ship
 		bool        fleet = true;    // in the active fleet (Fleet Commander), the home ship always
 		bool        waiting = false; // taken into the fleet on the ground: Fleet Commander gets it once in space

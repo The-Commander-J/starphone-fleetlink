@@ -65,6 +65,8 @@ namespace Fleet
 		virtual bool GlobalValue(const std::string&, float&) { return false; }
 		// the player's home ship as the game names it, cheap enough to ask every few seconds (0: not known)
 		virtual uint32_t HomeShipId() { return 0; }
+		// the references with a crew list are read again at the next look (a refit may make a new ship reference)
+		virtual void Rescan() {}
 		virtual void SetTimer(const std::string& a_tag, uint32_t a_ms, bool a_repeat) = 0;  // 0 ms stops it
 		virtual void Dialog(const std::string& a_tag, const std::string& a_title, const std::string& a_text, const std::string& a_button0,
 			const std::string& a_button1) = 0;
@@ -292,6 +294,18 @@ namespace Fleet
 		uint32_t                     m_lastHome = 0;
 		std::map<uint32_t, uint32_t> m_lastShipOf;  // crew -> ship at the last look (before a switch)
 		void                         StartHomeSwitch(uint32_t a_from, uint32_t a_to);
+		// who is on the home ship and each parked ship, as last seen (this session only: form IDs of created forms
+		// change with each load). Crew the game takes off without the player (a refit at the shipyard) goes back
+		struct RosterEntry
+		{
+			uint32_t    ship = 0;
+			std::string shipName;  // a refit may give the ship a new reference: found again by name
+			uint32_t    base = 0;  // the ship's base form then: a refit makes a new one (else the player or the game took them off)
+			int         tries = 0;
+		};
+		std::map<uint32_t, RosterEntry> m_roster;  // crew -> where
+		int                             m_rosterTick = 0;
+		void                            KeepRoster();
 		void                         ShowHidden();
 		std::set<uint32_t>           m_showing;  // generic crew asked to show, until the game shows them
 		void                         StepHomeSwitch();

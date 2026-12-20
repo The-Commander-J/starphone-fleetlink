@@ -1305,6 +1305,46 @@ namespace
 		CHECK(pilotOfRazor() == 0x15);
 	}
 
+	// a refit takes the crew off a parked ship without an order: Fleet Link puts them back (also with the phone away)
+	void TestRefitRoster()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "roster";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		h.space = {};
+		h.space.landed = true;
+		for (auto& m : h.crew)
+			if (m.id == 0x14) m.ship = 0x202, m.generic = true;  // a specialist on the parked Razorleaf
+		for (auto& sh : h.ships)
+			if (sh.id == 0x202) sh.base = 0xFF000001;
+		App app(h);
+		app.Start();
+		Open(app);
+		app.OnEvent({ kClose, "", 0, 0, "" });
+		// the refit: a new base form, and off the ship
+		for (auto& m : h.crew)
+			if (m.id == 0x14) m.ship = 0;
+		for (auto& sh : h.ships)
+			if (sh.id == 0x202) sh.base = 0xFF000002;
+		h.console.clear();
+		for (int i = 0; i < 3; ++i) app.OnEvent({ kTimer, "homewatch", 0, 0, "" });
+		bool back = false;
+		for (const auto& l : h.console) back = back || l == "00000202.cf \"SpaceshipReference.AssignCrew\" 00000014";
+		CHECK(back);
+		// taken off in the game's own crew menu (the ship unchanged): stays off
+		for (auto& m : h.crew)
+			if (m.id == 0x14) m.ship = 0x202;
+		for (int i = 0; i < 20 && h.timers["busy"]; ++i) app.OnEvent({ kTimer, "busy", 0, 0, "" });
+		for (int i = 0; i < 3; ++i) app.OnEvent({ kTimer, "homewatch", 0, 0, "" });
+		for (auto& m : h.crew)
+			if (m.id == 0x14) m.ship = 0;
+		h.console.clear();
+		for (int i = 0; i < 3; ++i) app.OnEvent({ kTimer, "homewatch", 0, 0, "" });
+		CHECK(h.console.empty());
+	}
+
 int main(int argc, char** argv)
 {
 	g_scratch = argc > 1 ? argv[1] : "scratch";
@@ -1332,6 +1372,7 @@ int main(int argc, char** argv)
 	TestNoFleetCommander();
 	TestSkillCache();
 	TestPilotKeptOnSwitch();
+	TestRefitRoster();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }

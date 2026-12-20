@@ -399,6 +399,7 @@ namespace Fleet
 					if (const auto it = m_regulars.find(s.id); it != m_regulars.end()) s.pilot = it->second.pilot;
 				if (s.fleet && s.directive != Directive::kUnknown) m_directive[s.id] = int(s.directive);
 			}
+			if (m_charLoaded) KeepRoster();
 			// ships waiting for the start: their crew shows aboard already (Fleet Link puts it there once in space)
 			for (const auto& s : m_ships)
 				if (s.waiting)
@@ -952,6 +953,7 @@ namespace Fleet
 			Config::Args a;
 			a.id = a_item.id, a.ship = a_item.other;
 			m_switch.crew.erase(a.id);  // moved by the player: no longer put back after a home ship switch
+			m_roster.erase(a.id);       // nor after a refit: their new place counts once the game shows it
 			Cmd cmd = a_item.act == Act::kAssign ? Cmd::kAssign : a_item.act == Act::kUnassign ? Cmd::kUnassign : Cmd::kPilot;
 			if (const CrewMember* m = Member(a.id)) {
 				const uint32_t from = m->ship, to = a_item.act == Act::kUnassign ? 0 : a.ship;
@@ -1861,8 +1863,15 @@ namespace Fleet
 			}
 			if (ev.target == "homewatch") {
 				// a new home ship also with the phone away: the game moves the crew at once
-				if (m_charLoaded && !m_switch.from)
+				if (m_charLoaded && !m_switch.from) {
 					if (const uint32_t id = m_host.HomeShipId(); id && m_lastHome && id != m_lastHome) Refresh(true);
+					// every 9 s with the phone away: the crew lists, so crew a refit took off goes back before the game
+					// clears hired crew away (with the phone open the lists are read anyway)
+					else if (!m_shown && ++m_rosterTick >= 3) {
+						m_rosterTick = 0;
+						RefreshLists(true);
+					}
+				}
 				return 0;
 			}
 			if (ev.target == "homeswitch") {
@@ -2034,6 +2043,7 @@ namespace Fleet
 						Refresh(true);
 					}
 				} else if (ev.target == "fire" && Run(Cmd::kFire, a)) {
+					m_roster.erase(m_pending);
 					m_known[m_pending] = 0;  // gone for good
 					Stamp("known", m_pending);
 					SaveCharacter();
@@ -2261,6 +2271,76 @@ namespace Fleet
 		return true;
 	}
 
+	// the crew of the home ship and the parked ships as last seen; whoever the game takes off without the player (a
+	// refit at the shipyard drops the ship's crew; hired specialists left on no ship are cleared away or sent back to
+	// where they were hired) goes back aboard. Not while Fleet Link or Fleet Commander moves crew itself
+	void App::KeepRoster()
+	{
+		if (m_switch.from || m_check.ship || m_restore || !m_config.Has(Cmd::kStation)) return;
+		auto byId = [this](uint32_t a_id) { return Ship(a_id); };
+		auto byName = [this](const std::string& a_name) -> const ShipInfo* {
+			const ShipInfo* hit = nullptr;
+			for (const auto& s : m_ships)
+				if (s.name == a_name) {
+					if (hit) return nullptr;  // two of that name: not sure
+					hit = &s;
+				}
+			return hit;
+		};
+		auto ours = [](const ShipInfo* s) { return s && (s->home || !s->fleet) && !s->waiting; };
+		bool rescan = false;
+		for (const auto& m : m_crew) {
+			if (m.dead || m.outpost) {
+				m_roster.erase(m.id);
+				continue;
+			}
+			bool busy = false;
+			for (const auto& b : m_busy) busy = busy || b.crew == m.id;
+			if (busy) continue;
+			if (m.ship) {
+				const ShipInfo* s = byId(m.ship);
+				if (ours(s)) m_roster[m.id] = { s->id, s->name, s->base, 0 };
+				else m_roster.erase(m.id);  // in the active fleet: Fleet Commander and the regular crew look after them
+				continue;
+			}
+			const auto it = m_roster.find(m.id);
+			if (it == m_roster.end()) continue;
+			RosterEntry& r = it->second;
+			const ShipInfo* s = byId(r.ship);
+			bool            refit = s && s->base && r.base && s->base != r.base;
+			if (!s) {
+				// the ship got a new reference with the refit: by its name (read again once)
+				s = byName(r.shipName);
+				if (!s) {
+					rescan = true;
+					continue;
+				}
+				r.ship = s->id;
+				refit = true;
+			}
+			// the same ship as before: taken off in the game's crew menu or by a quest, which counts
+			if (!refit) {
+				m_roster.erase(it);
+				continue;
+			}
+			if (!ours(s) || ++r.tries > 3) {
+				if (r.tries == 4) m_host.Log("roster: " + m.name + " stays off " + r.shipName + " (put back three times)");
+				if (!ours(s)) m_roster.erase(it);
+				continue;
+			}
+			int aboard = 0;
+			for (const auto& c : m_crew) aboard += !c.dead && c.ship == s->id;
+			if (s->crewMax >= 0 && aboard >= s->crewMax) {
+				m_host.Log("roster: no room for " + m.name + " on " + s->name + " any more (" + std::to_string(s->crewMax) + " stations)");
+				m_roster.erase(it);
+				continue;
+			}
+			m_host.Log("roster: " + m.name + " was taken off " + s->name + " without an order (a refit?); back aboard");
+			if (Station(m.id, s->id, !s->home)) AddBusy(Cmd::kAssign, m.id, s->id);
+		}
+		if (rescan) m_host.Rescan();
+	}
+
 	// generic crew Fleet Link hid (their ship was parked): back in sight once their ship is the home ship or flies in
 	// the fleet, or they are on no ship at all. Read from the game each time, so it holds after loading a save too
 	void App::ShowHidden()
@@ -2412,6 +2492,7 @@ namespace Fleet
 		m_lastHome = 0;
 		m_lastShipOf.clear();
 		m_showing.clear();
+		m_roster.clear();
 		m_switch = {};
 		m_host.SetTimer("homewatch", 0, false);
 		m_host.SetTimer("homeswitch", 0, false);

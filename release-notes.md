@@ -18,6 +18,7 @@ StarPhone Fleet Link 0.1.0: Taktikkarte, Flotte und Crewboard auf dem StarPhone 
 - Nur Schiffe, die dir laut Spiel gehören, erscheinen (Quest-Schiffe, abgegebene und verkaufte Schiffe nicht mehr)
 - Fähigkeiten der Crew bleiben sichtbar, auch wenn das Spiel sie gerade nicht liefert (zuletzt gelesene Werte, mit dem Charakter gespeichert)
 - Der Pilot eines abgestellten Schiffs bleibt Pilot, wenn Fleet Link ihn nach einem Heimatschiff-Wechsel zurück an Bord bringt
+- Nach einem Umbau in der Werft kommt die Crew des Heimatschiffs und abgestellter Schiffe automatisch zurück an Bord (das Spiel nimmt sie beim Umbau herunter und räumt angeheuerte Spezialisten danach weg)
 - Änderungen folgen dem Spielstand: was nach dem geladenen Speicherstand geändert wurde, gilt nach dem Laden nicht mehr
 - English / Deutsch
 

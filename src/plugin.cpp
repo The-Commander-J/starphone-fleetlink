@@ -1425,6 +1425,7 @@ namespace
 			s.id = id;
 			s.name = RefName(ref);
 			if (s.name.empty() && g_escorts.count(id)) s.name = g_escorts[id];
+			if (const auto* b = ref->GetBaseObject().get()) s.base = b->GetFormID();
 			s.home = id == g_home;
 			s.fleet = s.home || g_escorts.count(id) > 0;
 			step = "values";
@@ -1648,6 +1649,16 @@ namespace
 
 		void Console(const std::string& a_line) override { RunConsole(a_line); }
 
+		void Rescan() override
+		{
+			// at most every 30 s (a full pass over the game's forms)
+			static std::chrono::steady_clock::time_point last{};
+			const auto now = std::chrono::steady_clock::now();
+			if (last != std::chrono::steady_clock::time_point{} && now - last < std::chrono::seconds(30)) return;
+			last = now;
+			g_scanned = {};
+			REX::INFO("scan: again at the next look (a ship of the crew roster is gone)");
+		}
 		bool FormId(const std::string& a_editorId, uint32_t& a_id) override
 		{
 			const auto* form = RE::TESForm::LookupByEditorID(a_editorId.c_str());
