@@ -1066,6 +1066,10 @@ namespace Fleet
 				}
 			if (!Run(cmd, a)) return;
 			NotePilot(a.id, cmd == Cmd::kPilot ? a.ship : 0);
+			// pilot of a parked ship (not in the fleet): Fleet Commander only notes the seat, they would stay aboard the
+			// home ship. The game's own assignment too, and off to where they come from (0.1.95: Andromeda Kepler stayed)
+			if (cmd == Cmd::kPilot && m_config.Has(Cmd::kStation))
+				if (const ShipInfo* sh = Ship(a.ship); sh && !sh->home && !sh->fleet && !sh->waiting) Station(a.id, a.ship, true);
 			AddBusy(cmd, a.id, a.ship);
 			// a new pilot on an escort that is not around: bring it over
 			if (cmd == Cmd::kPilot)

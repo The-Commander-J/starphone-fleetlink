@@ -975,7 +975,9 @@ namespace
 		CHECK(app.MenuSelection() == razor);
 		h.console.clear();
 		Key(app, kEnter);
-		CHECK(h.console.size() == 1 && h.console[0].find("AssignPilot\" 00000015 00000202") != std::string::npos);
+		// Fleet Commander's seat, then the game's own assignment and off to where she comes from (a parked ship)
+		CHECK(h.console.size() == 3 && h.console[0].find("AssignPilot\" 00000015 00000202") != std::string::npos &&
+			  h.console[1] == "00000202.cf \"SpaceshipReference.AssignCrew\" 00000015" && h.console[2].find("MoveCrewToHome") != std::string::npos);
 		Save(h, "board_pilot");
 	}
 
@@ -1280,6 +1282,15 @@ namespace
 			if (items[std::size_t(i)].first.find("Razorleaf") != std::string::npos) razor = i;
 		for (int i = 0; i < 20 && app.MenuSelection() != razor; ++i) Key(app, kDown);
 		Key(app, kEnter);
+		{
+			// a parked ship: the game's own assignment as well, and she leaves for where she comes from
+			bool station = false, sent = false;
+			for (const auto& l : h.console) {
+				station = station || l == "00000202.cf \"SpaceshipReference.AssignCrew\" 00000015";
+				sent = sent || (l.find("MoveCrewToHome") != std::string::npos && l.find("00000015") != std::string::npos);
+			}
+			CHECK(station && sent);
+		}
 		for (auto& m : h.crew)
 			if (m.id == 0x15) m.ship = 0x202;
 		Open(app);
