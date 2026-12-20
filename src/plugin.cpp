@@ -556,6 +556,46 @@ namespace
 		return out;
 	}
 
+	// the owner of a ship as the game's scripts see it (ObjectReference.GetActorOwner / GetActorRefOwner /
+	// GetFactionOwner, called without arguments): for the log, to tell the player's ships from one a quest took back
+	// (the Prototype Ship stays in SQ_PlayerShip's PlayerShips list after it is handed over)
+	std::string ShipOwners(RE::TESObjectREFR* a_ship)
+	{
+		static RE::BSScript::NF_util::NativeFunctionBase *actorOwner = nullptr, *refOwner = nullptr, *factionOwner = nullptr;
+		static bool                                       searched = false;
+		FindCombatNatives();
+		if (!searched) {
+			searched = true;
+			auto find = [&]() {
+				actorOwner = FindNative("ObjectReference", "GetActorOwner");
+				refOwner = FindNative("ObjectReference", "GetActorRefOwner");
+				factionOwner = FindNative("ObjectReference", "GetFactionOwner");
+			};
+			Guard("owner find", 0, find);
+			REX::INFO("ship owner: GetActorOwner {}, GetActorRefOwner {}, GetFactionOwner {}", actorOwner ? "found" : "not found",
+				refOwner ? "found" : "not found", factionOwner ? "found" : "not found");
+		}
+		auto one = [&](RE::BSScript::NF_util::NativeFunctionBase* a_fn, RE::FormType a_type) -> std::string {
+			if (!a_fn) return "-";
+			RE::BSScript::Variable r;
+			if (!CallShipNative(a_fn, a_ship, r)) return "?";
+			std::string out = "none";
+			auto        read = [&]() {
+				if (r.is<RE::BSScript::Object>())
+					if (const auto obj = RE::BSScript::get<RE::BSScript::Object>(r)) {
+						auto* vm = RE::GameVM::GetSingleton()->GetVM();
+						if (auto* f = static_cast<RE::TESForm*>(vm->GetObjectHandlePolicy().GetObjectForHandle(static_cast<std::uint32_t>(a_type), obj->GetHandle())))
+							out = std::format("{:08X}", f->GetFormID());
+						else out = "set";
+					}
+			};
+			Guard("owner read", a_ship->GetFormID(), read);
+			return out;
+		};
+		return std::format("actor {}, actor ref {}, faction {}", one(actorOwner, RE::FormType::kNPC_), one(refOwner, RE::FormType::kACHR),
+			one(factionOwner, RE::FormType::kFACT));
+	}
+
 	void RunConsole(const std::string& a_line);
 
 	void Isolate(std::uint32_t a_ship)
@@ -1239,6 +1279,12 @@ namespace
 		for (const auto& [id, name] : g_escorts)
 			if (std::find(shipIds.begin(), shipIds.end(), id) == shipIds.end()) shipIds.push_back(id);
 		// the player's other ships: ships (generic base forms) with a crew list, so they can join the active fleet
+		// for comparison in the log: the home ship's owner, once per home ship
+		if (static std::uint32_t toldHome = 0; g_home && g_home != toldHome)
+			if (auto* hs = RE::TESForm::LookupByID<RE::TESObjectREFR>(g_home)) {
+				toldHome = g_home;
+				REX::INFO("ship {:08X} '{}' (home): owner {}", g_home, RefName(hs), ShipOwners(hs));
+			}
 		struct Candidate
 		{
 			std::uint32_t id = 0;
@@ -1262,9 +1308,13 @@ namespace
 				if (!a.name.empty()) named = true;
 				if (a.name == "PlayerShips" || a.name == "HomeShip") listed = true;
 			}
-			static std::set<std::uint32_t> told;
+			static std::set<std::uint32_t> told, toldOwner;
 			if (told.insert(rid).second)
 				REX::INFO("ship {:08X} '{}': aliases{}{}", rid, RefName(ref), q.empty() ? " none" : q.c_str(), ref->IsDisabled() ? ", disabled" : "");
+			if (told.count(rid) && !toldOwner.count(rid)) {
+				toldOwner.insert(rid);
+				REX::INFO("ship {:08X} '{}': owner {}", rid, RefName(ref), ShipOwners(ref));
+			}
 			candidates.push_back({ rid, inQuest, named, listed });
 		}
 		{
