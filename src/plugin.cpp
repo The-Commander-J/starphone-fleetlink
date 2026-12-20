@@ -559,7 +559,12 @@ namespace
 	// the owner of a ship as the game's scripts see it (ObjectReference.GetActorOwner / GetActorRefOwner /
 	// GetFactionOwner, called without arguments): for the log, to tell the player's ships from one a quest took back
 	// (the Prototype Ship stays in SQ_PlayerShip's PlayerShips list after it is handed over)
-	std::string ShipOwners(RE::TESObjectREFR* a_ship)
+	struct ShipOwner
+	{
+		std::string text;       // for the log
+		int         mine = -1;  // 1: the player owns it (actor 00000007 or the player 00000014), 0: not, -1: not known
+	};
+	ShipOwner ShipOwners(RE::TESObjectREFR* a_ship)
 	{
 		static RE::BSScript::NF_util::NativeFunctionBase *actorOwner = nullptr, *refOwner = nullptr, *factionOwner = nullptr;
 		static bool                                       searched = false;
@@ -592,8 +597,13 @@ namespace
 			Guard("owner read", a_ship->GetFormID(), read);
 			return out;
 		};
-		return std::format("actor {}, actor ref {}, faction {}", one(actorOwner, RE::FormType::kNPC_), one(refOwner, RE::FormType::kACHR),
-			one(factionOwner, RE::FormType::kFACT));
+		ShipOwner   o;
+		const auto  actor = one(actorOwner, RE::FormType::kNPC_), ref = one(refOwner, RE::FormType::kACHR), faction = one(factionOwner, RE::FormType::kFACT);
+		o.text = std::format("actor {}, actor ref {}, faction {}", actor, ref, faction);
+		auto known = [](const std::string& a_v) { return a_v != "-" && a_v != "?" && a_v != "set"; };
+		if (actor == "00000007" || ref == "00000014") o.mine = 1;
+		else if (known(actor) && known(ref)) o.mine = 0;
+		return o;
 	}
 
 	void RunConsole(const std::string& a_line);
@@ -1279,16 +1289,21 @@ namespace
 		for (const auto& [id, name] : g_escorts)
 			if (std::find(shipIds.begin(), shipIds.end(), id) == shipIds.end()) shipIds.push_back(id);
 		// the player's other ships: ships (generic base forms) with a crew list, so they can join the active fleet
-		// for comparison in the log: the home ship's owner, once per home ship
+		// the home ship's owner, once per home ship: when the game names the player as its owner, the owner tells the
+		// player's ships (a quest ship handed over, the Prototype Ship, stays in PlayerShips but has no owner)
+		static bool homeOwned = false;
 		if (static std::uint32_t toldHome = 0; g_home && g_home != toldHome)
 			if (auto* hs = RE::TESForm::LookupByID<RE::TESObjectREFR>(g_home)) {
 				toldHome = g_home;
-				REX::INFO("ship {:08X} '{}' (home): owner {}", g_home, RefName(hs), ShipOwners(hs));
+				const auto o = ShipOwners(hs);
+				homeOwned = o.mine == 1;
+				REX::INFO("ship {:08X} '{}' (home): owner {}", g_home, RefName(hs), o.text);
 			}
 		struct Candidate
 		{
 			std::uint32_t id = 0;
 			bool          inQuest = false, named = false, listed = false;  // in SQ_PlayerShip's aliases; their names read; PlayerShips / HomeShip
+			int           mine = -1;  // the owner is the player (1), someone else or no one (0), not known (-1)
 		};
 		std::vector<Candidate> candidates;
 		for (const auto rid : g_crewRefs) {
@@ -1311,11 +1326,17 @@ namespace
 			static std::set<std::uint32_t> told, toldOwner;
 			if (told.insert(rid).second)
 				REX::INFO("ship {:08X} '{}': aliases{}{}", rid, RefName(ref), q.empty() ? " none" : q.c_str(), ref->IsDisabled() ? ", disabled" : "");
-			if (told.count(rid) && !toldOwner.count(rid)) {
+			// the owner: asked again every 30 s (a ship sold or handed over changes it)
+			static std::map<std::uint32_t, std::pair<int, std::uint64_t>> ownerOf;  // ship -> mine, when asked
+			const std::uint64_t now = std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()) + 1;
+			auto&               own = ownerOf[rid];
+			if (!own.second || now - own.second > 30000) {
+				const auto o = ShipOwners(ref);
+				if (!toldOwner.count(rid) || o.mine != own.first) REX::INFO("ship {:08X} '{}': owner {}", rid, RefName(ref), o.text);
 				toldOwner.insert(rid);
-				REX::INFO("ship {:08X} '{}': owner {}", rid, RefName(ref), ShipOwners(ref));
+				own = { o.mine, now };
 			}
-			candidates.push_back({ rid, inQuest, named, listed });
+			candidates.push_back({ rid, inQuest, named, listed, own.first });
 		}
 		{
 			// by alias name once PlayerShips or HomeShip is read on any ship (another alias of it, such as a ship for
@@ -1325,7 +1346,8 @@ namespace
 			const bool known = byName || byQuest;
 			std::string out;
 			for (const auto& c : candidates) {
-				if (byName ? c.listed : byQuest ? c.inQuest : true) shipIds.push_back(c.id);
+				const bool owned = !homeOwned || c.mine != 0;  // only when the owner tells (the home ship's is the player)
+				if ((byName ? c.listed : byQuest ? c.inQuest : true) && owned) shipIds.push_back(c.id);
 				else out += std::format(" {:08X}", c.id);
 			}
 			static std::string toldOut = "-";
