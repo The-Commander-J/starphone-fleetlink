@@ -872,7 +872,7 @@ namespace Fleet
 				m_host.Log("cannot run (a quest is missing): " + l);
 				m_host.Sound("back");
 				m_host.Dialog("info", T("Befehl nicht möglich", "Command not possible"),
-					T("Eine Quest dafür fehlt im Spiel. Ist Fleet Commander installiert? Die Zeile steht in "
+					T("Eine Quest dafür fehlt. Ist Fleet Commander installiert? Die Zeile steht in "
 					  "Data\\SFSE\\Plugins\\StarPhoneFleetLink.ini.",
 						"A quest it needs is missing. Is Fleet Commander installed? The line is in "
 						"Data\\SFSE\\Plugins\\StarPhoneFleetLink.ini."),
@@ -2721,7 +2721,7 @@ namespace Fleet
 		s.sel = m_tile;
 		s.optionsLabel = T("Optionen", "Options");
 		s.optionsSel = m_optionsSel;
-		s.prompts = { { w > h ? kArrowsLR : kArrowsUD, T("Auswahl", "Select") }, { "Enter", T("Öffnen", "Open") },
+		s.prompts = { { w > h ? kArrowsLR : kArrowsUD, T("Wählen", "Select") }, { "Enter", T("Öffnen", "Open") },
 			{ T("Rücktaste", "Backspace"), T("Schließen", "Close") } };
 		s.stacked = true;  // landscape only (DrawHome)
 		if (s.stacked) {
@@ -2891,9 +2891,9 @@ namespace Fleet
 		}
 		s.menu = orders.open ? orders : MenuScene();
 		const std::string back = T("Rücktaste", "Backspace");
-		if (m_menu.open) s.prompts = { { kArrowsUD, T("Auswahl", "Select") }, { "Enter", T("Befehlen", "Order") }, { back, T("Abbrechen", "Cancel") } };
+		if (m_menu.open) s.prompts = { { kArrowsUD, T("Wählen", "Select") }, { "Enter", T("Befehlen", "Order") }, { back, T("Abbrechen", "Cancel") } };
 		else if (m_field >= 0)
-			s.prompts = { { kArrowsUD, T("Auswahl", "Select") }, { kArrowsLR, T("Ändern", "Change") }, { "Enter", T("Ausführen", "Run") }, { back, T("Schließen", "Close") } };
+			s.prompts = { { kArrowsUD, T("Wählen", "Select") }, { kArrowsLR, T("Ändern", "Change") }, { "Enter", T("Ausführen", "Run") }, { back, T("Schließen", "Close") } };
 		else
 			s.prompts = { { kArrowsUD, T("Flotte", "Fleet") }, { kArrowsLR, T("Ziele", "Targets") }, { "Enter", T("Befehl", "Order") }, { back, T("Zurück", "Back") } };
 		a_draw = [s, w, h]() { return DrawRadar(s, w, h); };
@@ -3023,7 +3023,7 @@ namespace Fleet
 		if (m_pick && m_pickLarge)
 			s.prompts = { { kArrowsLR, T("Blättern", "Browse") }, { "Enter", T("Übernehmen", "Use") }, { back, T("Album", "Album") } };
 		else if (m_pick)
-			s.prompts = { { kArrowsLR, T("Auswahl", "Select") }, { "Enter", T("Öffnen", "Open") }, { back, T("Abbrechen", "Cancel") } };
+			s.prompts = { { kArrowsLR, T("Wählen", "Select") }, { "Enter", T("Öffnen", "Open") }, { back, T("Abbrechen", "Cancel") } };
 		else if (m_fleetField == 0)
 			s.prompts = { { kArrowsUD, T("Feld", "Field") }, { "Enter", T("Bild wählen", "Choose picture") }, { back, T("Liste", "List") } };
 		else if (m_fleetField > 0)
@@ -3137,7 +3137,7 @@ namespace Fleet
 		}
 		const std::string back = T("Rücktaste", "Backspace");
 		if (m_skills) s.prompts = { { back, T("Schließen", "Close") } };
-		else if (m_menu.open) s.prompts = { { kArrowsUD, T("Auswahl", "Select") }, { "Enter", "OK" }, { back, T("Abbrechen", "Cancel") } };
+		else if (m_menu.open) s.prompts = { { kArrowsUD, T("Wählen", "Select") }, { "Enter", "OK" }, { back, T("Abbrechen", "Cancel") } };
 		else
 		{
 			s.prompts = { { kArrowsLR, T("Spalte", "Column") }, { kArrowsUD, "Crew" }, { "Enter", T("Befehle", "Orders") }, { back, T("Zurück", "Back") } };
@@ -3164,7 +3164,7 @@ namespace Fleet
 		};
 		OptionRow lang;
 		lang.label = T("Sprache", "Language");
-		lang.desc = T("Automatisch folgt der Sprache des Spiels.", "Automatic follows the game's language.");
+		lang.desc = T("Automatisch folgt der Systemsprache.", "Automatic follows the system language.");
 		lang.value = m_settings.language == 1 ? "Deutsch" : m_settings.language == 2 ? "English" : T("Automatisch", "Automatic");
 		s.rows.push_back(lang);
 		OptionRow safety = toggle(T("Sicherheitsprotokolle deaktivieren", "Disable safety protocols"),
@@ -3185,7 +3185,7 @@ namespace Fleet
 			s.warning = T("Sicherheitsprotokolle deaktiviert: Angriffsbefehle auf neutrale Ziele sind möglich. Kopfgeld und Notruf an lokale Autorität möglich.",
 				"Safety protocols disabled: attack orders on neutral targets are possible. Bounty and distress call to local authority possible.");
 		s.promptsLeft = std::string("Fleet Link ") + kVersion;
-		s.prompts = { { kArrowsUD, T("Auswahl", "Select") }, { kArrowsLR, T("Ändern", "Change") },
+		s.prompts = { { kArrowsUD, T("Wählen", "Select") }, { kArrowsLR, T("Ändern", "Change") },
 			{ T("Rücktaste", "Backspace"), T("Zurück", "Back") } };
 		a_draw = [s, w, h]() { return DrawOptions(s, w, h); };
 	}
@@ -3202,8 +3202,8 @@ namespace Fleet
 		case View::kNoCharacter: {
 			MessageScene s;
 			s.header = "FleetLink";
-			s.title = T("Kein Charakter geladen", "No character loaded");
-			s.text = T("Lade einen Spielstand, dann zeigt Fleet Link deine Flotte.", "Load a save and Fleet Link shows your fleet.");
+			s.title = T("Keine Verbindung", "No link");
+			s.text = T("Fleet Link wartet auf die Verbindung zu deiner Flotte.", "Fleet Link is waiting for the link to your fleet.");
 			s.prompts = { { T("Rücktaste", "Backspace"), T("Zurück", "Back") } };
 			draw = [s, w, h]() { return DrawMessage(s, w, h); };
 			break;

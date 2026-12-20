@@ -22,6 +22,7 @@ StarPhone Fleet Link 0.1.0: Taktikkarte, Flotte und Crewboard auf dem StarPhone 
 - Piloten, Stammcrew, Schiffsbilder und Fähigkeiten finden nach dem Laden wieder zum richtigen Schiff und zur richtigen Person (das Spiel vergibt selbst gebauten Schiffen und angeheuerter Crew bei jedem Laden neue IDs; Fleet Link ordnet sie über den Namen zu)
 - Wer Pilot eines abgestellten Schiffs wird, verlässt jetzt auch das Heimschiff (vorher setzte nur Fleet Commander den Platz, die Person blieb an Bord)
 - Änderungen folgen dem Spielstand: was nach dem geladenen Speicherstand geändert wurde, gilt nach dem Laden nicht mehr
+- Texte in der App ohne Begriffe wie „Spiel“ oder „Spielstand“; Tastenhilfe unten mit denselben Beschriftungen wie in den anderen StarPhone-Apps
 - English / Deutsch
 
 Installation: ZIP in den Starfield-Ordner entpacken oder mit MO2 / Vortex installieren.
