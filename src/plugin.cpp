@@ -1480,7 +1480,9 @@ namespace
 			m.outpost = !m.ship && placeOf.count(id) > 0;
 			{
 				static RE::BGSKeyword* genericKw = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("Crew_CrewTypeGeneric");
-				m.generic = genericKw && a->HasKeyword(genericKw);
+				// hired crew: the game's keyword, or a created actor (FFxxxxxx: hired specialists spawned at a bar; 0.1.94
+				// showed some without the keyword, and sending them home does nothing: they have no place of their own)
+				m.generic = (genericKw && a->HasKeyword(genericKw)) || (id >> 24) == 0xFF;
 				m.disabled = a->IsDisabled();
 			}
 			// where they really are (for the log: crew of a parked ship must not stand on the home ship)

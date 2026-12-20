@@ -313,6 +313,7 @@ namespace Fleet
 		void                            Remap();
 		void                         ShowHidden();
 		std::set<uint32_t>           m_showing;  // generic crew asked to show, until the game shows them
+		std::set<uint32_t>           m_hiding;   // generic crew of parked ships asked to hide, until the game hides them
 		void                         StepHomeSwitch();
 		bool                         Station(uint32_t a_crew, uint32_t a_ship, bool a_sendHome);  // the game's own assignment
 		// game time (GameDaysPassed) of each change Fleet Link keeps, "member:0000ABCD": after loading an older save the

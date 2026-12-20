@@ -1377,6 +1377,34 @@ namespace
 		CHECK(saved.find("FF000202") == std::string::npos && saved.find("00000202") != std::string::npos);
 	}
 
+	// hired crew of a parked ship still in sight (after a load or a refit): hidden at the next look
+	void TestGenericInSight()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "insight";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		h.space = {};
+		h.space.landed = true;
+		for (auto& m : h.crew)
+			if (m.id == 0x14) m.ship = 0x202, m.generic = true;
+		App app(h);
+		app.Start();
+		Open(app);
+		bool hidden = false;
+		for (const auto& l : h.console) hidden = hidden || l == "00000014.disable";
+		CHECK(hidden);
+		// once hidden: not again
+		for (auto& m : h.crew)
+			if (m.id == 0x14) m.disabled = true;
+		h.console.clear();
+		Open(app);
+		bool again = false;
+		for (const auto& l : h.console) again = again || l == "00000014.disable";
+		CHECK(!again);
+	}
+
 int main(int argc, char** argv)
 {
 	g_scratch = argc > 1 ? argv[1] : "scratch";
@@ -1406,6 +1434,7 @@ int main(int argc, char** argv)
 	TestPilotKeptOnSwitch();
 	TestRefitRoster();
 	TestRemapAfterLoad();
+	TestGenericInSight();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }

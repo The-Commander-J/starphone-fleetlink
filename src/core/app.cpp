@@ -2449,6 +2449,20 @@ namespace Fleet
 	{
 		if (!m_config.Has(Cmd::kShow)) return;
 		for (const auto& m : m_crew) {
+			// hired crew of a parked ship still in sight (left standing on the home ship after a load or a refit, or
+			// stationed before 0.1.95: sending them home does nothing, they have no home): out of sight as well
+			if (m.generic && !m.disabled && !m.dead && m.ship && !m_switch.from && m_config.Has(Cmd::kHide)) {
+				const ShipInfo* sh = Ship(m.ship);
+				if (sh && !sh->home && !sh->fleet && !sh->waiting && !m_hiding.count(m.id)) {
+					Config::Args a;
+					a.id = m.id;
+					if (RunLines(m_config.Lines(Cmd::kHide, a))) {
+						m_hiding.insert(m.id);
+						m_host.Log("generic crew: " + m.name + " hidden (on " + sh->name + ", parked)");
+					}
+				}
+			}
+			if (m.disabled || m.dead) m_hiding.erase(m.id);
 			if (!m.generic || !m.disabled || m.dead) {
 				m_showing.erase(m.id);
 				continue;
@@ -2594,6 +2608,7 @@ namespace Fleet
 		m_lastHome = 0;
 		m_lastShipOf.clear();
 		m_showing.clear();
+		m_hiding.clear();
 		m_roster.clear();
 		m_switch = {};
 		m_host.SetTimer("homewatch", 0, false);
