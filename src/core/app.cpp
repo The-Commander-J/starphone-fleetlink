@@ -170,6 +170,7 @@ namespace Fleet
 		m_known.clear();
 		m_pilotOf.clear();
 		m_skillCache.clear();
+		m_hiddenShips.clear();
 		m_time.clear();
 		float      nowF = 0.0f;
 		const bool knowNow = m_host.GlobalValue("GameDaysPassed", nowF);
@@ -189,6 +190,10 @@ namespace Fleet
 		const auto j = nlohmann::json::parse(text, nullptr, false);
 		if (j.is_object()) {
 			try {
+				if (j.contains("hidden") && j["hidden"].is_array())
+					for (const auto& v : j["hidden"])
+						if (v.is_string())
+							if (const uint32_t id = ParseHex(v.get<std::string>())) m_hiddenShips.insert(id);
 				if (j.contains("skills") && j["skills"].is_object())
 					for (const auto& [k, v] : j["skills"].items()) {
 						const uint32_t id = ParseHex(k);
@@ -278,6 +283,8 @@ namespace Fleet
 			j["regulars"][Hex8(id)] = { { "pilot", Hex8(r.pilot) }, { "crew", crew } };
 			if (const auto it = m_time.find("regulars:" + Hex8(id)); it != m_time.end()) j["regulars"][Hex8(id)]["t"] = it->second;
 		}
+		j["hidden"] = nlohmann::json::array();
+		for (const auto id : m_hiddenShips) j["hidden"].push_back(Hex8(id));
 		j["skills"] = nlohmann::json::object();
 		for (const auto& [id, list] : m_skillCache) {
 			nlohmann::json a = nlohmann::json::array();
@@ -358,6 +365,14 @@ namespace Fleet
 					m.skills = it->second;
 			}
 			if (learnt) SaveCharacter();  // kept with the character: after loading, before the game gives them
+			// ships the player hid (the game lists a quest ship handed over as theirs): out, unless home or crew is aboard
+			if (!m_hiddenShips.empty())
+				std::erase_if(m_ships, [this](const ShipInfo& sh) {
+					if (sh.home || !m_hiddenShips.count(sh.id)) return false;
+					for (const auto& m : m_crew)
+						if (!m.dead && m.ship == sh.id) return false;
+					return true;
+				});
 			// without Fleet Commander there is no active fleet: every ship but the home ship is parked
 			if (!m_fc)
 				for (auto& sh : m_ships) sh.fleet = sh.home, sh.waiting = false;
@@ -1122,7 +1137,8 @@ namespace Fleet
 		// 6 out of the active fleet, 7 into it
 		if (a_ship.home) return { 5 };
 		if (a_ship.waiting) return { 5, 6 };
-		if (!a_ship.fleet) return m_config.Has(Cmd::kFleetAdd) ? std::vector<int>{ 5, 7 } : std::vector<int>{ 5 };
+		// 8: out of Fleet Link's lists (a ship the game still counts as the player's, though it is not)
+		if (!a_ship.fleet) return m_config.Has(Cmd::kFleetAdd) ? std::vector<int>{ 5, 7, 8 } : std::vector<int>{ 5, 8 };
 		return { 5, 0, 1, 6 };
 	}
 
@@ -1155,6 +1171,10 @@ namespace Fleet
 				break;
 			case 7:
 				f.value = T("Zur Flotte hinzufügen", "Add to the fleet");
+				f.button = true;
+				break;
+			case 8:
+				f.value = T("In Fleet Link ausblenden", "Hide in Fleet Link");
 				f.button = true;
 				break;
 			default:
@@ -1213,6 +1233,14 @@ namespace Fleet
 		}
 		if (a_key == kEnter && kind == 5) {
 			OpenPicker(a_ship);
+			return 1;
+		}
+		if (a_key == kEnter && kind == 8) {
+			m_pending = a_ship.id;
+			m_host.Dialog("hide_ship", T("Schiff ausblenden?", "Hide ship?"),
+				a_ship.name + T(" erscheint nicht mehr in Fleet Link (das Spiel bleibt unverändert). Wieder einblenden: Optionen.",
+								  " no longer shows in Fleet Link (the game stays as it is). To show it again: Options."),
+				T("Ausblenden", "Hide"), T("Abbrechen", "Cancel"));
 			return 1;
 		}
 		if (a_key == kEnter && (kind == 6 || kind == 7)) {
@@ -1723,7 +1751,7 @@ namespace Fleet
 
 	int App::OptionsKey(int a_key)
 	{
-		constexpr int rows = 5;
+		const int rows = m_hiddenShips.empty() ? 5 : 6;
 		switch (a_key) {
 		case kUp: m_optSel = (m_optSel + rows - 1) % rows; break;
 		case kDown: m_optSel = (m_optSel + 1) % rows; break;
@@ -1735,7 +1763,15 @@ namespace Fleet
 			case 1: m_settings.illegal = !m_settings.illegal; break;
 			case 2: m_settings.allLabels = !m_settings.allLabels; break;
 			case 3: m_settings.cargo = !m_settings.cargo; break;
-			default: m_settings.shieldWarn = !m_settings.shieldWarn;
+			case 4: m_settings.shieldWarn = !m_settings.shieldWarn; break;
+			default:
+				// the hidden ships back in the lists
+				if (a_key != kEnter) return 1;
+				m_host.Log("hidden ships shown again: " + std::to_string(m_hiddenShips.size()));
+				m_hiddenShips.clear();
+				SaveCharacter();
+				m_optSel = 0;
+				Refresh(true);
 			}
 			SaveSettings();
 			break;
@@ -2021,6 +2057,13 @@ namespace Fleet
 				if (ev.target == "jump" && Run(Cmd::kJump, a)) {
 					m_host.Sound("ok");
 					m_field = m_fleetField = -1;
+				} else if (ev.target == "hide_ship") {
+					m_hiddenShips.insert(m_pending);
+					SaveCharacter();
+					m_host.Log("ship " + Hex8(m_pending) + " hidden by the player");
+					m_host.Sound("ok");
+					m_fleetField = -1;
+					Refresh(true);
 				} else if (ev.target == "fleet_remove") {
 					if (FleetRemove(m_pending)) {
 						m_host.Sound("ok");
@@ -2978,6 +3021,13 @@ namespace Fleet
 		s.rows.push_back(toggle(T("Schildwarnung", "Shield warning"),
 			T("Blinkendes Warndreieck, wenn die Schilde eines Begleitschiffs ausfallen.", "A blinking triangle when an escort's shields are down."),
 			m_settings.shieldWarn));
+		if (!m_hiddenShips.empty()) {
+			OptionRow hidden;
+			hidden.label = T("Ausgeblendete Schiffe", "Hidden ships");
+			hidden.desc = T("Enter blendet sie wieder ein.", "Enter shows them again.");
+			hidden.value = std::to_string(m_hiddenShips.size());
+			s.rows.push_back(hidden);
+		}
 		s.sel = m_optSel;
 		if (m_settings.illegal)
 			s.warning = T("Sicherheitsprotokolle deaktiviert: Angriffsbefehle auf neutrale Ziele sind möglich. Kopfgeld und Notruf an lokale Autorität möglich.",
