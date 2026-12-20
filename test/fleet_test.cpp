@@ -1305,23 +1305,6 @@ namespace
 		CHECK(pilotOfRazor() == 0x15);
 	}
 
-	// a ship the player hid stays out of the lists (kept with the character), unless crew is aboard
-	void TestHiddenShip()
-	{
-		FakeHost h;
-		const auto dir = g_scratch / "hidden";
-		std::filesystem::create_directories(dir);
-		h.dir = Utf8(dir);
-		Scene(h);
-		h.store[kCharacter]["fleet"] = R"({"hidden":["00000202","00000201"]})";
-		App app(h);
-		app.Start();
-		Open(app);
-		bool razor = false, hawk = false;
-		for (const auto& s : app.Ships()) razor = razor || s.id == 0x202, hawk = hawk || s.id == 0x201;
-		CHECK(!razor && hawk);  // the Starhawk has Jessamine aboard
-	}
-
 int main(int argc, char** argv)
 {
 	g_scratch = argc > 1 ? argv[1] : "scratch";
@@ -1349,7 +1332,6 @@ int main(int argc, char** argv)
 	TestNoFleetCommander();
 	TestSkillCache();
 	TestPilotKeptOnSwitch();
-	TestHiddenShip();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
 }

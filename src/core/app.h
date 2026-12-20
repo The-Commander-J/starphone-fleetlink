@@ -313,8 +313,7 @@ namespace Fleet
 		SpaceView               m_space;
 		std::vector<ShipInfo>   m_ships;
 		std::vector<CrewMember> m_crew;
-		std::map<uint32_t, std::vector<Skill>> m_skillCache;
-		std::set<uint32_t>      m_hiddenShips;  // ships the player took out of Fleet Link's lists (the game still lists them: a quest ship handed over)  // crew -> the skills last read (the game gives them only while loaded)
+		std::map<uint32_t, std::vector<Skill>> m_skillCache;  // crew -> the skills last read (the game gives them only while loaded)
 
 		// the start page
 		int  m_tile = 0;
