@@ -1447,7 +1447,10 @@ namespace Fleet
 			// assignment again does no harm)
 			if (parked) {
 				if (Station(id, ship, true)) ++aboard;
-			} else if (m->ship == ship) ++aboard;
+			}
+			// into the fleet: always through Fleet Commander, also when the lists still show them aboard. Adding the ship
+			// takes its crew off (0.1.97: four of the Hammerhead's crew on no ship right after, the lists still had them
+			// aboard two seconds later, and the escort flew with its pilot only)
 			else if (Run(Cmd::kAssign, a)) ++aboard, AddBusy(Cmd::kAssign, id, ship);
 		}
 		if (const uint32_t p = it->second.pilot)
