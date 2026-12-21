@@ -2314,8 +2314,16 @@ namespace Fleet
 	{
 		std::set<uint32_t>                           now;
 		std::map<std::string, std::vector<uint32_t>> shipsByName, crewByName;
-		for (const auto& sh : m_ships) now.insert(sh.id), shipsByName[sh.name].push_back(sh.id);
-		for (const auto& m : m_crew) now.insert(m.id), crewByName[m.name].push_back(m.id);
+		std::map<uint32_t, std::string>              nameNow;
+		for (const auto& sh : m_ships) now.insert(sh.id), shipsByName[sh.name].push_back(sh.id), nameNow[sh.id] = sh.name;
+		for (const auto& m : m_crew) now.insert(m.id), crewByName[m.name].push_back(m.id), nameNow[m.id] = m.name;
+		// a kept ID the game has given to someone else now (another name, or none): not ours any more. Its data is
+		// found again by name, or dropped; whoever stands there now came in only as known crew (0.1.97: a nameless
+		// actor and a botanist showed as unassigned crew, with a skill kept for the ID before)
+		std::set<uint32_t> stale;
+		for (const auto& [old, name] : m_names)
+			if (old >= 0xFF000000u && !name.empty() && now.count(old) && nameNow[old] != name) stale.insert(old);
+		for (const auto id : stale) now.erase(id);
 		std::map<uint32_t, uint32_t> to;
 		std::set<uint32_t>           taken;
 		int                          unsure = 0;
@@ -2330,23 +2338,35 @@ namespace Fleet
 				continue;
 			}
 			const uint32_t id = hits->front();
-			if (m_names.count(id) || !taken.insert(id).second) {  // the new ID was kept itself, or found twice: not sure
+			if ((m_names.count(id) && !stale.count(id)) || !taken.insert(id).second) {  // the new ID was kept itself, or found twice: not sure
 				++unsure;
 				continue;
 			}
 			to[old] = id;
 		}
-		if (to.empty()) {
+		// a stale ID not found again: its data goes; one found again leaves its data to the new ID
+		std::set<uint32_t> drop;
+		for (const auto id : stale)
+			if (!to.count(id)) drop.insert(id);
+		if (!stale.empty()) {
+			std::erase_if(m_crew, [&](const CrewMember& m) { return stale.count(m.id) && !m.ship && !m.outpost; });
+			std::string list;
+			for (const auto id : stale) list += " " + Hex8(id) + " (" + m_names[id] + ", now '" + nameNow[id] + "')";
+			m_host.Log("remap: kept IDs now someone else's:" + list);
+		}
+		if (to.empty() && drop.empty()) {
 			if (unsure) m_host.Log("remap: " + std::to_string(unsure) + " kept IDs not found again (name not unique or gone)");
 			return;
 		}
 		auto map1 = [&](uint32_t a_id) {
+			if (drop.count(a_id)) return 0u;
 			const auto it = to.find(a_id);
 			return it == to.end() ? a_id : it->second;
 		};
 		auto keys = [&](auto& a_map) {
 			std::remove_reference_t<decltype(a_map)> out;
-			for (auto& [k, v] : a_map) out[map1(k)] = std::move(v);
+			for (auto& [k, v] : a_map)
+				if (!drop.count(k)) out[map1(k)] = std::move(v);
 			a_map = std::move(out);
 		};
 		keys(m_distance), keys(m_directive), keys(m_picture), keys(m_member), keys(m_known), keys(m_skillCache);
@@ -2356,21 +2376,33 @@ namespace Fleet
 		for (auto& [ship, r] : m_regulars) {
 			r.pilot = map1(r.pilot);
 			for (auto& c : r.crew) c = map1(c);
+			std::erase(r.crew, 0u);
 		}
 		{
 			std::map<std::string, double> t;
 			for (const auto& [k, v] : m_time) {
 				const auto colon = k.find(':');
 				if (colon == std::string::npos) t[k] = v;
-				else t[k.substr(0, colon + 1) + Hex8(map1(ParseHex(k.substr(colon + 1))))] = v;
+				else if (const uint32_t id = map1(ParseHex(k.substr(colon + 1))); id) t[k.substr(0, colon + 1) + Hex8(id)] = v;
 			}
 			m_time = std::move(t);
 		}
 		std::string list;
-		for (const auto& [old, id] : to) {
-			if (list.size() < 400) list += " " + m_names[old] + " " + Hex8(old) + "->" + Hex8(id) + ",";
-			m_names[id] = m_names[old];
-			m_names.erase(old);
+		{
+			std::map<uint32_t, std::string> names;
+			for (const auto& [id, name] : m_names)
+				if (!drop.count(id) && !to.count(id)) names[id] = name;
+			for (const auto& [old, id] : to) {
+				if (list.size() < 400) list += " " + m_names[old] + " " + Hex8(old) + "->" + Hex8(id) + ",";
+				names[id] = m_names[old];
+			}
+			m_names = std::move(names);
+		}
+		{
+			std::vector<uint32_t> known;  // the plugin lists known crew: no longer the ones now someone else
+			for (const auto& [id, v] : m_known)
+				if (v) known.push_back(id);
+			m_host.KnownCrew(known);
 		}
 		m_host.Log("remap: " + std::to_string(to.size()) + " IDs new after loading, found by name:" + list +
 				   (unsure ? " (" + std::to_string(unsure) + " not found again)" : std::string()));

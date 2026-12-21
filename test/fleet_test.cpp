@@ -1388,6 +1388,31 @@ namespace
 		CHECK(saved.find("FF000202") == std::string::npos && saved.find("00000202") != std::string::npos);
 	}
 
+	// a kept ID the game gave to someone else after loading (another name, or none): not shown as crew, its data dropped
+	void TestStaleIdAfterLoad()
+	{
+		FakeHost h;
+		const auto dir = g_scratch / "staleid";
+		std::filesystem::create_directories(dir);
+		h.dir = Utf8(dir);
+		Scene(h);
+		h.space = {};
+		h.space.landed = true;
+		CrewMember ghost;
+		ghost.id = 0xFF000099, ghost.name = "";  // listed only as known crew from before
+		h.crew.push_back(ghost);
+		h.store[kCharacter]["fleet"] =
+			R"({"known":{"FF000099":1},"skills":{"FF000099":[["Robotics",1,5]]},"names":{"FF000099":"UC Robotics Officer"}})";
+		App app(h);
+		app.Start();
+		Open(app);
+		bool shown = false;
+		for (const auto& m : app.Crew()) shown = shown || m.id == 0xFF000099;
+		CHECK(!shown);
+		const auto saved = h.store[kCharacter]["fleet"];
+		CHECK(saved.find("FF000099") == std::string::npos);
+	}
+
 	// hired crew of a parked ship still in sight (after a load or a refit): hidden at the next look
 	void TestGenericInSight()
 	{
@@ -1445,6 +1470,7 @@ int main(int argc, char** argv)
 	TestPilotKeptOnSwitch();
 	TestRefitRoster();
 	TestRemapAfterLoad();
+	TestStaleIdAfterLoad();
 	TestGenericInSight();
 	std::printf("%d of %d checks passed\n", g_checks - g_failed, g_checks);
 	return g_failed ? 1 : 0;
