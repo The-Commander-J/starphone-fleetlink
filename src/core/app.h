@@ -5,6 +5,8 @@
 // drawn on the worker (Host::Post); the newest picture wins.
 #pragma once
 
+#include <atomic>
+
 #include "core/draw.h"
 #include "core/fleet.h"
 
@@ -359,6 +361,7 @@ namespace Fleet
 		std::mutex             m_drawLock;
 		std::function<Image()> m_nextDraw;
 		bool                   m_drawQueued = false;
+		std::atomic<int>       m_trace{ 0 };  // after loading: the next opens and pages in the log (0.1.99: the phone hung after a load)
 		bool                   m_pageSet = false;
 	};
 }

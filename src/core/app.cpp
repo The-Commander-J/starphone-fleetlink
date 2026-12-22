@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -1705,6 +1706,7 @@ namespace Fleet
 		}
 		if (m_menu.open) return MenuKey(a_key);
 		const auto cols = BoardColumns();
+		if (cols.empty()) return 1;
 		m_col = std::clamp(m_col, 0, int(cols.size()) - 1);
 		auto clampCard = [&]() {
 			const int n = int(cols[std::size_t(m_col)].cards.size());
@@ -1857,6 +1859,7 @@ namespace Fleet
 	{
 		switch (ev.type) {
 		case kOpen:
+			if (m_trace > 0) m_host.Log("open after loading (character " + std::string(m_charLoaded ? "read" : "not read yet") + ", page still queued " + (m_drawQueued ? "yes" : "no") + ")");
 			m_shown = true;
 			m_pageSet = false;
 			m_menu.open = false;
@@ -1877,6 +1880,7 @@ namespace Fleet
 			Show();
 			return 0;
 		case kClose:
+			if (m_trace > 0) m_host.Log("closed after loading");
 			m_shown = false;
 			m_menu.open = false;
 			m_host.SetTimer("tick", 0, false);
@@ -2035,7 +2039,7 @@ namespace Fleet
 			}
 			if (ev.target == "slide") {
 				const float d = float(m_first) - m_scroll;
-				if (!m_shown || m_view != View::kBoard || std::fabs(d) < 0.03f) {
+				if (!m_shown || m_view != View::kBoard || !(std::fabs(d) >= 0.03f)) {
 					m_scroll = float(m_first);
 					m_sliding = false;
 					m_host.SetTimer("slide", 0, false);
@@ -2662,6 +2666,17 @@ namespace Fleet
 		m_field = m_fleetField = -1;
 		m_picture.clear();
 		m_pick = false;
+		// what was on screen belonged to the save before: the board and the lists start over (0.1.99: the phone hung on
+		// the crew board after loading another save)
+		m_col = m_card = m_first = 0;
+		m_scroll = 0.0f;
+		m_sliding = false;
+		m_host.SetTimer("slide", 0, false);
+		m_fleetSel = 0;
+		m_busy.clear();
+		m_restore = m_summon = m_settle = 0;
+		m_pending = m_skillsId = 0;
+		m_trace = 8;
 	}
 
 	// ---- drawing ----
@@ -3076,7 +3091,7 @@ namespace Fleet
 		int        all = 0;
 		for (const auto& m : m_crew) all += m.dead ? 0 : 1;
 		s.right = std::to_string(all) + " Crew";
-		m_col = std::clamp(m_col, 0, int(cols.size()) - 1);
+		m_col = cols.empty() ? 0 : std::clamp(m_col, 0, int(cols.size()) - 1);
 		for (std::size_t ci = 0; ci < cols.size(); ++ci) {
 			const BoardColumn& bc = cols[ci];
 			const ShipInfo*    ship = bc.ship ? Ship(bc.ship) : nullptr;
@@ -3270,7 +3285,13 @@ namespace Fleet
 						return nullptr;
 					}
 				}
+				const auto  t0 = std::chrono::steady_clock::now();
 				const Image img = f();
+				const auto  ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+				if (ms > 1500 || m_trace > 0) {
+					m_host.Log("draw: a page in " + std::to_string(ms) + " ms (" + std::to_string(img.w) + " x " + std::to_string(img.h) + ")");
+					if (m_trace > 0) --m_trace;
+				}
 				m_host.SetImage("screen", &img);
 			}
 		});
