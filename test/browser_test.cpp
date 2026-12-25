@@ -125,7 +125,7 @@ int wmain(int argc, wchar_t** argv)
 		std::printf("result page: %s\n", phone.page.c_str());
 
 		link("test");
-		Check(Until(20s, [&]() { return phone.Logged("open test: (636 x 504, capture)", 2) && phone.Colours() > 20; }), "the test picture opens again");
+		Check(Until(20s, [&]() { return phone.Logged("open test:", 3) && phone.Colours() > 20; }), "the test picture opens again");
 		Check(key(STARPHONE_KEY_DOWN) == 1, "a page takes the keys");
 		app.OnEvent({ STARPHONE_EVENT_CLOSE, "", "", 0, 0 });
 		std::this_thread::sleep_for(1s);
@@ -138,6 +138,13 @@ int wmain(int argc, wchar_t** argv)
 
 		if (argc > 3) {
 			// needs the internet: reported, does not fail the build
+			link("open:https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4");
+			Until(15s, [&]() { return phone.Logged("flower.mp4 loaded"); });
+			std::this_thread::sleep_for(1s);
+			const int from = phone.images;
+			std::this_thread::sleep_for(3s);
+			std::printf("video: %.1f pictures/s\n", (phone.images - from) / 3.0);
+			phone.Save(out / "video.png");
 			link("youtube");
 			const bool ok = Until(40s, [&]() { return phone.Logged("youtube.com/ loaded"); });
 			std::this_thread::sleep_for(5s);

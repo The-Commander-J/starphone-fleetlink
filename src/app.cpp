@@ -158,6 +158,7 @@ namespace NetView
 		case STARPHONE_EVENT_LINK:
 			if (a_e.target == "youtube") OpenWeb(kYouTube);
 			else if (a_e.target == "test") OpenWeb(kTest);
+			else if (a_e.target.starts_with("open:https://")) OpenWeb(a_e.target.substr(5));
 			else if (a_e.target == "way:0" || a_e.target == "way:1") {
 				m_method = a_e.target == "way:0" ? Link::kMethodCapture : Link::kMethodCast;
 				m_host.Send(Link::Cmd::kMethod, m_method);
