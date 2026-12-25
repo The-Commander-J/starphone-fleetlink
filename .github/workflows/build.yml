@@ -1,0 +1,72 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "latest"
+
+      - name: webview2 sdk
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg" -OutFile "$env:RUNNER_TEMP/webview2.zip"
+          Expand-Archive "$env:RUNNER_TEMP/webview2.zip" build/webview2
+
+      - name: config
+        run: xmake config -y --mode=releasedbg --toolchain=msvc
+
+      - name: build host
+        run: xmake build -y NetViewHost
+
+      - name: build test
+        run: xmake build -y BrowserTest
+
+      - name: build plugin
+        run: xmake build -y StarPhoneBrowser
+
+      - name: package
+        shell: pwsh
+        run: |
+          $root = "out/Data/SFSE/Plugins"
+          New-Item -ItemType Directory -Force "$root/StarPhoneBrowser" | Out-Null
+          Get-ChildItem build -Recurse -Filter StarPhoneBrowser.dll | Copy-Item -Destination $root
+          Get-ChildItem build -Recurse -Filter NetViewHost.exe | Copy-Item -Destination "$root/StarPhoneBrowser"
+          Get-ChildItem -Recurse out
+
+      - name: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: StarPhoneBrowser
+          path: out
+          retention-days: 3
+
+      - name: test
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem build -Recurse -Filter BrowserTest.exe | Select-Object -First 1
+          & $exe.FullName "out/Data/SFSE/Plugins/StarPhoneBrowser/NetViewHost.exe" "$env:RUNNER_TEMP/pictures" web
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: test pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures/*.png
+          retention-days: 3

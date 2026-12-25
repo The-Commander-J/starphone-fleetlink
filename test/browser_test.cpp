@@ -1,0 +1,142 @@
+// Drives the app through a fake phone with the real page host: the measurement, the test picture, a click on a text
+// field, YouTube. Writes the last picture of each step as PNG.
+//   BrowserTest <NetViewHost.exe> <folder for pictures> [web]
+#include "StarPhoneAPI.h"
+#include "app.h"
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#if __has_include(<stb_image_write.h>)
+#	include <stb_image_write.h>
+#else
+#	include <stb/stb_image_write.h>
+#endif
+
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <functional>
+#include <set>
+
+using namespace std::chrono_literals;
+
+namespace
+{
+	class FakePhone : public NetView::Phone
+	{
+	public:
+		void SetPage(const std::string& a_json) override
+		{
+			std::lock_guard lk(lock);
+			page = a_json;
+		}
+		void SetImage(const std::string&, const uint8_t* a_rgba, int a_w, int a_h) override
+		{
+			std::lock_guard lk(lock);
+			px.assign(a_rgba, a_rgba + std::size_t(a_w) * std::size_t(a_h) * 4);
+			w = a_w, h = a_h;
+			++images;
+		}
+		void Keyboard(const std::string& a_tag, const std::string&) override
+		{
+			std::lock_guard lk(lock);
+			keyboard = a_tag;
+		}
+		void CanvasSize(int& a_w, int& a_h) override { a_w = 636, a_h = 566; }
+		bool German() override { return true; }
+		void Log(const std::string& a_text) override
+		{
+			std::lock_guard lk(lock);
+			std::printf("  %s\n", a_text.c_str());
+			std::fflush(stdout);
+			log += a_text + "\n";
+		}
+
+		// different colours in the page's area: an empty picture has few
+		std::size_t Colours()
+		{
+			std::lock_guard      lk(lock);
+			std::set<uint32_t>   seen;
+			for (std::size_t i = 0; i + 3 < px.size() * 85 / 100; i += 4 * 7) seen.insert(uint32_t(px[i] | (px[i + 1] << 8) | (px[i + 2] << 16)));
+			return seen.size();
+		}
+		void Save(const std::filesystem::path& a_file)
+		{
+			std::lock_guard lk(lock);
+			if (w) stbi_write_png(a_file.string().c_str(), w, h, 4, px.data(), w * 4);
+		}
+		bool Logged(const std::string& a_text)
+		{
+			std::lock_guard lk(lock);
+			return log.find(a_text) != std::string::npos;
+		}
+
+		std::mutex           lock;
+		std::string          page, keyboard, log;
+		std::vector<uint8_t> px;
+		int                  w = 0, h = 0, images = 0;
+	};
+
+	int g_failed = 0;
+	void Check(bool a_ok, const char* a_what)
+	{
+		std::printf("%s: %s\n", a_ok ? "ok" : "FAILED", a_what);
+		std::fflush(stdout);
+		if (!a_ok) ++g_failed;
+	}
+
+	bool Until(std::chrono::seconds a_max, const std::function<bool()>& a_done)
+	{
+		const auto end = std::chrono::steady_clock::now() + a_max;
+		while (!a_done())
+			if (std::chrono::steady_clock::now() > end) return false;
+			else std::this_thread::sleep_for(50ms);
+		return true;
+	}
+}
+
+int wmain(int argc, wchar_t** argv)
+{
+	if (argc < 3) return 2;
+	const std::filesystem::path out = argv[2];
+	std::filesystem::create_directories(out);
+
+	FakePhone phone;
+	{
+		NetView::App app(phone, std::filesystem::absolute(argv[1]).wstring());
+		const auto   link = [&](const char* a_to) { app.OnEvent({ STARPHONE_EVENT_LINK, a_to, "", 0, 0 }); };
+		const auto   key = [&](int a_key) { return app.OnEvent({ STARPHONE_EVENT_KEY, "", "", a_key, 0 }); };
+		app.OnEvent({ STARPHONE_EVENT_OPEN, "", "", 0, 0 });
+		std::this_thread::sleep_for(300ms);
+		Check(key(STARPHONE_KEY_DOWN) == 0, "the start page leaves the keys to the phone");
+
+		link("bench");
+		std::this_thread::sleep_for(8s);
+		Check(Until(110s, [&]() { return phone.Logged("measurement: done"); }), "the measurement ends");
+		phone.Save(out / "testbild.png");
+		Check(phone.Colours() > 20, "the test picture is on the phone");
+		std::printf("result page: %s\n", phone.page.c_str());
+
+		link("test");
+		Check(Until(20s, [&]() { return phone.Colours() > 20; }), "the test picture opens again");
+		Check(key(STARPHONE_KEY_DOWN) == 1, "a page takes the keys");
+		app.OnEvent({ STARPHONE_EVENT_CLOSE, "", "", 0, 0 });
+		std::this_thread::sleep_for(1s);
+		const int before = phone.images;
+		std::this_thread::sleep_for(2s);
+		Check(phone.images - before <= 1, "nothing is drawn while the phone is away");
+		app.OnEvent({ STARPHONE_EVENT_OPEN, "", "", 0, 0 });
+		std::this_thread::sleep_for(3s);
+		Check(phone.images - before > 5, "it goes on when the phone is back");
+
+		if (argc > 3) {
+			// needs the internet: reported, does not fail the build
+			link("youtube");
+			const bool ok = Until(40s, [&]() { return phone.Logged("youtube.com/ loaded"); });
+			std::this_thread::sleep_for(8s);
+			phone.Save(out / "youtube.png");
+			std::printf("youtube %s, %zu colours\n", ok ? "loaded" : "did not load", phone.Colours());
+		}
+	}
+	std::printf("%d failed\n", g_failed);
+	return g_failed ? 1 : 0;
+}
