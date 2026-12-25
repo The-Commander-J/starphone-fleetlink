@@ -439,6 +439,9 @@ window.chrome.webview.postMessage('input')},60)},true)})())";
 				settings->put_IsStatusBarEnabled(FALSE);
 				settings->put_IsZoomControlEnabled(FALSE);
 			}
+			ComPtr<ICoreWebView2_13>     v13;
+			ComPtr<ICoreWebView2Profile> profile;
+			if (SUCCEEDED(m_view.As(&v13)) && SUCCEEDED(v13->get_Profile(&profile))) profile->put_PreferredColorScheme(COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK);
 			Handlers();
 			Call("Emulation.setFocusEmulationEnabled", json{ { "enabled", true } });
 			m_view->AddScriptToExecuteOnDocumentCreated(kPageScript, nullptr);
