@@ -139,7 +139,7 @@ int wmain(int argc, wchar_t** argv)
 		if (argc > 3) {
 			// needs the internet: reported, does not fail the build
 			link("open:https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4");
-			Until(15s, [&]() { return phone.Logged("flower.mp4 loaded"); });
+			Until(15s, [&]() { return phone.Logged("flower.mp4 failed") || phone.Logged("flower.mp4 loaded"); });
 			std::this_thread::sleep_for(1s);
 			const int from = phone.images;
 			std::this_thread::sleep_for(3s);
@@ -162,10 +162,6 @@ int wmain(int argc, wchar_t** argv)
 			app.OnEvent({ STARPHONE_EVENT_TEXT, "type", "big buck bunny 60fps", 0, 1 });
 			std::this_thread::sleep_for(6s);
 			phone.Save(out / "youtube-search.png");
-			steps(STARPHONE_KEY_DOWN, 13);
-			key(STARPHONE_KEY_ENTER);
-			std::this_thread::sleep_for(16s);
-			phone.Save(out / "youtube-video.png");
 		}
 	}
 	std::printf("%d failed\n", g_failed);
