@@ -4,8 +4,9 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <ole2.h>
+
 #include <exdisp.h>
-#include <objbase.h>
 #include <shlobj.h>
 #include <shldisp.h>
 #include <wrl/client.h>

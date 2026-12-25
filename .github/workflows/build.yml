@@ -35,9 +35,11 @@ jobs:
         run: xmake build -y NetViewHost
 
       - name: build test
+        if: ${{ !cancelled() }}
         run: xmake build -y BrowserTest
 
       - name: build plugin
+        if: ${{ !cancelled() }}
         run: xmake build -y StarPhoneBrowser
 
       - name: package
