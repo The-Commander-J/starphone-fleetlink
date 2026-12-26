@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -22,48 +26,53 @@ jobs:
         with:
           xmake-version: "latest"
 
-      - name: webview2 sdk
+      # src/engine.cpp repeats the switches that change mGBA's structs (ENABLE_*, M_CORE_*)
+      - name: build mgba
         shell: pwsh
         run: |
-          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg" -OutFile "$env:RUNNER_TEMP/webview2.zip"
-          Expand-Archive "$env:RUNNER_TEMP/webview2.zip" build/webview2
+          cmake -S lib/mgba -B build/mgba -A x64 -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DUSE_STATIC_CRT=ON `
+            -DBUILD_LTO=OFF -DDISABLE_DEPS=ON -DDISABLE_FRONTENDS=ON -DENABLE_SCRIPTING=OFF -DENABLE_DEBUGGERS=OFF -DENABLE_GDB_STUB=OFF `
+            -DUSE_LUA=OFF -DUSE_LZMA=OFF -DBUILD_STATIC=ON -DBUILD_SHARED=OFF -DBUILD_QT=OFF -DBUILD_SDL=OFF
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build build/mgba --config Release --parallel -- /v:m
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem build/mgba -Recurse -Filter *.lib
 
       - name: config
         run: xmake config -y --mode=releasedbg --toolchain=msvc
 
-      - name: build host
-        run: xmake build -y NetViewHost
-
       - name: build test
-        if: ${{ !cancelled() }}
-        run: xmake build -y BrowserTest
+        run: xmake build -y ArcadeTest
 
       - name: build plugin
         if: ${{ !cancelled() }}
-        run: xmake build -y StarPhoneBrowser
+        run: xmake build -y StarPhoneArcade
+
+      - name: test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/source/Titles" | Out-Null
+          Copy-Item assets/titles/*.gb "$env:RUNNER_TEMP/source/Titles"
+          $exe = Get-ChildItem build -Recurse -Filter ArcadeTest.exe | Select-Object -First 1
+          & $exe.FullName "$env:RUNNER_TEMP/source" "$env:RUNNER_TEMP/pictures"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: package
         shell: pwsh
         run: |
           $root = "out/Data/SFSE/Plugins"
-          New-Item -ItemType Directory -Force "$root/StarPhoneBrowser" | Out-Null
-          Get-ChildItem build -Recurse -Filter StarPhoneBrowser.dll | Copy-Item -Destination $root
-          Get-ChildItem build -Recurse -Filter NetViewHost.exe | Copy-Item -Destination "$root/StarPhoneBrowser"
+          New-Item -ItemType Directory -Force "$root/StarPhoneArcade/Titles" | Out-Null
+          Get-ChildItem build -Recurse -Filter StarPhoneArcade.dll | Copy-Item -Destination $root
+          Copy-Item assets/titles/*.gb "$root/StarPhoneArcade/Titles"
+          Copy-Item assets/LICENSES.txt "$root/StarPhoneArcade"
           Get-ChildItem -Recurse out
 
       - name: upload
         uses: actions/upload-artifact@v4
         with:
-          name: StarPhoneBrowser
+          name: StarPhoneArcade
           path: out
           retention-days: 3
-
-      - name: test
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem build -Recurse -Filter BrowserTest.exe | Select-Object -First 1
-          & $exe.FullName "out/Data/SFSE/Plugins/StarPhoneBrowser/NetViewHost.exe" "$env:RUNNER_TEMP/pictures" web
-          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: test pictures
         if: always()

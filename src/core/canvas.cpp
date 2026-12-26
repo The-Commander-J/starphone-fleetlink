@@ -15,7 +15,7 @@
 #	include <stb/stb_truetype.h>
 #endif
 
-namespace NetView
+namespace Arcade
 {
 	namespace
 	{

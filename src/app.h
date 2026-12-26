@@ -1,24 +1,28 @@
-// The NetView app: a start page in the phone's own style, and web pages drawn by the page host (win/hostlink.h) as a
-// canvas page with a pointer and the key prompts. Measures how many pictures a second reach the phone.
+// The Arcade app: a list of the titles in its folder, and the chosen one on a canvas page with the key prompts below.
 //
-// All work runs on one thread of its own (Run); the phone's events only go into a queue.
+// Everything runs on one thread of its own (Run); the phone's events only go into a queue. The title runs at its own
+// speed (about 60 pictures a second); every second picture goes to the phone, which draws about 15 a second.
 #pragma once
 
-#include "core/canvas.h"
-#include "win/hostlink.h"
+#include "core/image.h"
+#include "engine.h"
+#include "screen.h"
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
-namespace NetView
+namespace Arcade
 {
-	inline constexpr const char* kAppId = "thecommanderj.netview";
+	inline constexpr const char* kAppId = "thecommanderj.arcade";
+	inline constexpr int         kSoundRate = 48000;
 
 	// what the app needs from the phone; called from the app's thread
 	class Phone
@@ -27,90 +31,120 @@ namespace NetView
 		virtual ~Phone() = default;
 		virtual void SetPage(const std::string& a_json) = 0;
 		virtual void SetImage(const std::string& a_name, const uint8_t* a_rgba, int a_w, int a_h) = 0;
-		virtual void Keyboard(const std::string& a_tag, const std::string& a_hint) = 0;
 		virtual void CanvasSize(int& a_w, int& a_h) = 0;
 		virtual bool German() = 0;
 		virtual void Log(const std::string& a_text) = 0;
 	};
 
+	// keys and controller, read directly: the phone only reports presses, not what is held
+	class Pads
+	{
+	public:
+		struct State
+		{
+			uint32_t buttons = 0;     // Button bits held now
+			uint32_t recent = 0;      // held now or a moment ago
+			bool     leave = false;   // the controller's way out (left trigger)
+			bool     padBack = false; // the controller's B (which the phone reports as Back) now or a moment ago
+		};
+		virtual ~Pads() = default;
+		virtual void  Capture(bool a_on) = 0;  // on: the used keys do not reach the game
+		virtual State Read() = 0;
+	};
+
+	class Speaker
+	{
+	public:
+		virtual ~Speaker() = default;
+		virtual bool   Open() = 0;   // stereo, 16 bits, kSoundRate
+		virtual void   Close() = 0;
+		virtual double Queued() = 0;  // seconds of sound not played yet
+		virtual void   Play(const int16_t* a_samples, std::size_t a_frames) = 0;
+	};
+
 	struct Event
 	{
 		int         type = 0;  // STARPHONE_EVENT_*
-		std::string target, text;
-		int         key = 0, value = 0;
+		std::string target;
+		int         key = 0;
 	};
 
 	class App
 	{
 	public:
-		App(Phone& a_phone, std::wstring a_hostExe);
+		App(Phone& a_phone, Pads& a_pads, Speaker& a_speaker, std::filesystem::path a_folder);
 		~App();
 
-		int  OnEvent(Event a_event);  // the phone's thread; 1 = key used
-		void OnGameFrame() { m_gameFrames.fetch_add(1, std::memory_order_relaxed); }
-
-		bool Measuring() const { return m_bench.load() != 0; }
+		int  OnEvent(Event a_event);              // the phone's thread; 1 = key used
+		void OnGameFrame(bool a_menu);            // the game's thread; a_menu: a menu is over the game, the title waits
 
 	private:
 		using Clock = std::chrono::steady_clock;
 
-		// counts between two moments, for the log and the measurement
+		struct Title
+		{
+			std::filesystem::path file;
+			std::string           name;
+		};
+
+		// since the last line in the log
 		struct Counter
 		{
 			Clock::time_point since = Clock::now();
-			uint64_t          gameFrames = 0, hostPictures = 0, hostMicros = 0;
-			int               shown = 0;           // page pictures handed to the phone
-			double            handMs = 0, handMax = 0, ageMs = 0;
-			int               handed = 0;          // all pictures handed over (also for the pointer)
-		};
-		struct Rates
-		{
-			double seconds = 0, game = 0, host = 0, shown = 0, hostMs = 0, handMs = 0, handMax = 0, ageMs = 0;
+			uint64_t          gameFrames = 0;
+			int               frames = 0, handed = 0, dropped = 0, dry = 0;
+			double            runMs = 0, runMax = 0, handMs = 0, handMax = 0;
 		};
 
 		void Run();
 		void Handle(const Event& a_event);
-		void HandleHost(const Link::Packet& a_p);
 		void OnKey(int a_key);
-		void TakeMouse();
-		void MovePointer(float a_dx, float a_dy);
-		void Click(bool a_down);
 
-		void StartPage();
-		void OpenWeb(const std::string& a_address);
-		void LeaveWeb();
-		void Show(bool a_on);
-		void Fail(const std::string& a_line, const std::string& a_detail);
+		void ReadTitles();
+		void ListPage();
+		void Start(std::size_t a_index);
+		void Resume();
+		void Pause();
+		void Leave();
+		void SaveBattery();
+		std::filesystem::path BatteryFile() const;
 
-		void  Draw();
-		void  DrawBase();
-		void  Hand();
-		void  Reset(Counter& a_c);
-		Rates Read(const Counter& a_c);
-		void  LogRates(const char* a_what, const Rates& a_r);
-		void  BenchStep();
+		uint32_t Buttons();
+		void     Step(Clock::time_point a_now);
+		void     Sound();
+		void     DrawPrompts();
+		void     Hand();
+		void     LogCounter();
+		void     ResetCounter();
 
 		std::string T(const char* a_de, const char* a_en) const { return m_german ? a_de : a_en; }
 
-		Phone&     m_phone;
-		HostLink   m_host;
-		std::mutex m_lock;  // m_events
-		std::vector<Event>    m_events;
-		std::atomic<bool>     m_quit{ false }, m_web{ false };
-		std::atomic<int>      m_bench{ 0 };
-		std::atomic<uint64_t> m_gameFrames{ 0 };
+		Phone&                m_phone;
+		Pads&                 m_pads;
+		Speaker&              m_speaker;
+		std::filesystem::path m_folder;
+
+		std::mutex              m_lock;  // m_events
+		std::condition_variable m_wake;
+		std::vector<Event>      m_events;
+		std::atomic<bool>       m_quit{ false }, m_playing{ false }, m_menu{ false };
+		std::atomic<uint64_t>   m_gameFrames{ 0 };
 
 		// the app's thread only
-		bool              m_german = true, m_open = false, m_ready = false, m_havePicture = false, m_dirty = false, m_down = false;
-		int               m_w = 0, m_h = 0, m_webH = 0, m_method = Link::kMethodCapture;
-		float             m_x = 0, m_y = 0;
-		int               m_repeat = 0;
-		Clock::time_point m_lastKey{}, m_lastClick{}, m_hostSince{}, m_idleSince{}, m_benchUntil{}, m_benchGiveUp{};
-		std::string       m_message, m_detail, m_result, m_rateText;
-		Image             m_screen;    // page picture + prompts, without the pointer
-		std::vector<uint8_t> m_out;    // with it
-		Counter           m_total, m_benchCount;
-		double            m_benchFps[3] = {};
+		bool                    m_german = true, m_shown = false, m_running = false, m_soundOpen = false;
+		int                     m_volume = 1;  // 0 off, 1 low, 2 full
+		std::vector<Title>      m_titles;
+		std::unique_ptr<Engine> m_engine;
+		Title                   m_title;  // of m_engine
+		std::string             m_battery, m_note;
+		std::vector<uint32_t>   m_before;  // the picture before the current one
+		std::vector<int16_t>    m_sound;
+		Screen                  m_screen;
+		Image                   m_canvas;
+		int                     m_w = 0, m_h = 0, m_boxH = 0;
+		Clock::time_point       m_next{}, m_pulseUntil[6]{}, m_batteryCheck{};
+		uint64_t                m_frame = 0;
+		Counter                 m_count;
 
 		std::thread m_thread;
 	};

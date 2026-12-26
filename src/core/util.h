@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace NetView
+namespace Arcade
 {
 	// a JSON string literal with quotes; control characters become spaces, invalid UTF-8 becomes U+FFFD
 	std::string Json(std::string_view a_utf8);

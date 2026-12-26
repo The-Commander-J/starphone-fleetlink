@@ -1,3 +1,6 @@
 [submodule "lib/commonlibsf"]
 	path = lib/commonlibsf
 	url = https://github.com/libxse/commonlibsf.git
+[submodule "lib/mgba"]
+	path = lib/mgba
+	url = https://github.com/mgba-emu/mgba

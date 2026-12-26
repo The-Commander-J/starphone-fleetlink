@@ -4,7 +4,7 @@
 #include <cctype>
 #include <fstream>
 
-namespace NetView
+namespace Arcade
 {
 	namespace
 	{

@@ -1,19 +1,24 @@
-// StarPhone Browser ("NetView"): the SFSE plugin. Gets the StarPhone Pro Max API (include/StarPhoneAPI.h), registers
-// the app and connects the phone to it (src/app.h). Test build: finds out how smoothly web pages reach the phone.
+// StarPhone Arcade: the SFSE plugin. Gets the StarPhone Pro Max API (include/StarPhoneAPI.h), registers the app and
+// connects the phone to it (src/app.h). Test build: finds out how well handheld titles play on the phone.
 
+#include "RE/B/BSFixedString.h"
+#include "RE/U/UI.h"
 #include "SFSE/SFSE.h"
 
 #include "StarPhoneAPI.h"
 #include "app.h"
 #include "core/util.h"
+#include "win/pads.h"
+#include "win/speaker.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
-#include <string_view>
+#include <string_arcade>
 
 // kernel32 (no <windows.h>: CommonLibSF declares its own Windows types)
 extern "C" __declspec(dllimport) unsigned short __stdcall GetUserDefaultUILanguage();
@@ -21,16 +26,16 @@ extern "C" __declspec(dllimport) unsigned short __stdcall GetUserDefaultUILangua
 namespace
 {
 	constexpr const char* kPhoneIni = "Data\\SFSE\\Plugins\\PhoneTest.ini";
-	constexpr const char* kHostExe = "Data\\SFSE\\Plugins\\StarPhoneBrowser\\NetViewHost.exe";
+	constexpr const char* kFolder = "Data\\SFSE\\Plugins\\StarPhoneArcade";
 
 	const StarPhoneAPI* g_api = nullptr;
 	int32_t             g_app = -1;
-	NetView::App*       g_view = nullptr;  // lives as long as the game
+	Arcade::App*        g_arcade = nullptr;  // lives as long as the game
 
 	bool Has(std::size_t a_offset) { return g_api && g_api->size >= a_offset + sizeof(void*); }
 #define HAS(fn) Has(offsetof(StarPhoneAPI, fn))
 
-	class PhoneHost : public NetView::Phone
+	class PhoneHost : public Arcade::Phone
 	{
 	public:
 		void SetPage(const std::string& a_json) override
@@ -46,16 +51,11 @@ namespace
 			}
 		}
 
-		void Keyboard(const std::string& a_tag, const std::string& a_hint) override
-		{
-			g_api->OpenKeyboard(g_app, a_tag.c_str(), a_hint.c_str(), nullptr, 100);
-		}
-
 		bool German() override
 		{
 			if (HAS(LanguageCode)) {
 				const char* code = g_api->LanguageCode();
-				if (code && std::string_view(code) == "de") return true;
+				if (code && std::string_arcade(code) == "de") return true;
 			}
 			return (GetUserDefaultUILanguage() & 0x3FF) == 0x07;  // LANG_GERMAN
 		}
@@ -68,10 +68,10 @@ namespace
 		{
 			int   rotate = 0;
 			float aspect = 1.0f, inset[4] = { 0, 0, 0, 0 };  // left, top, right, bottom
-			if (const auto ini = NetView::ReadFile(std::filesystem::path(kPhoneIni), 1u << 20)) {
-				static constexpr std::string_view kInsets[4] = { "screen_inset_left=", "screen_inset_top=", "screen_inset_right=", "screen_inset_bottom=" };
-				for (auto line : NetView::Split(*ini, '\n')) {
-					line = NetView::Trim(line);
+			if (const auto ini = Arcade::ReadFile(std::filesystem::path(kPhoneIni), 1u << 20)) {
+				static constexpr std::string_arcade kInsets[4] = { "screen_inset_left=", "screen_inset_top=", "screen_inset_right=", "screen_inset_bottom=" };
+				for (auto line : Arcade::Split(*ini, '\n')) {
+					line = Arcade::Trim(line);
 					if (line.starts_with("screen_rotate=")) rotate = std::atoi(line.c_str() + 14);
 					else if (line.starts_with("screen_aspect=")) aspect = float(std::atof(line.c_str() + 14));
 					for (int k = 0; k < 4; ++k)
@@ -96,14 +96,28 @@ namespace
 
 	int32_t OnEvent(void*, const StarPhoneEvent* a_ev)
 	{
-		if (!a_ev || !g_view) return 0;
-		NetView::Event ev;
+		if (!a_ev || !g_arcade) return 0;
+		Arcade::Event ev;
 		ev.type = int(a_ev->type);
 		ev.target = a_ev->target ? a_ev->target : "";
 		ev.key = a_ev->key;
-		ev.value = a_ev->value;
-		if (a_ev->size >= offsetof(StarPhoneEvent, text) + sizeof(const char*) && a_ev->text) ev.text = a_ev->text;
-		return g_view->OnEvent(std::move(ev));
+		return g_arcade->OnEvent(std::move(ev));
+	}
+
+	// a menu that takes the controls is over the game: the title waits, as the phone does (GameMenuOpen there)
+	bool MenuOpen()
+	{
+		static const RE::BSFixedString kMenus[] = { "PauseMenu", "Console", "MessageBoxMenu", "LoadingMenu", "MainMenu", "DataMenu",
+			"PhotoModeMenu", "DialogueMenu" };
+		static std::chrono::steady_clock::time_point next{};
+		static bool                                  open = false;
+		const auto                                   now = std::chrono::steady_clock::now();
+		if (now < next) return open;
+		next = now + std::chrono::milliseconds(50);
+		open = false;
+		if (const auto* ui = RE::UI::GetSingleton())
+			for (const auto& m : kMenus) open = open || ui->IsMenuOpen(m);
+		return open;
 	}
 
 	void OnMessage(SFSE::MessagingInterface::Message* a_msg)
@@ -113,19 +127,18 @@ namespace
 		const auto get = phone ? reinterpret_cast<StarPhone_GetAPI_t>(REX::W32::GetProcAddress(phone, "StarPhone_GetAPI")) : nullptr;
 		g_api = get ? get(STARPHONE_API_VERSION) : nullptr;
 		if (!g_api || !HAS(SetImage)) {
-			REX::WARN("StarPhone Pro Max not found (or too old): no browser app");
+			REX::WARN("StarPhone Pro Max not found (or too old): no Arcade app");
 			g_api = nullptr;
 			return;
 		}
-		// a bigger table than ours: the phone can do more than this header knows (the mouse, perhaps)
 		REX::INFO("phone API version {}, table {} bytes (this build knows {})", g_api->version, g_api->size, sizeof(StarPhoneAPI));
 
 		StarPhoneAppDesc d{};
 		d.size = sizeof(d);
-		d.id = NetView::kAppId;
-		d.name_zh = "NetView";
-		d.name_en = "NetView";
-		d.icon = 0xE774;  // Globe (Segoe Fluent Icons)
+		d.id = Arcade::kAppId;
+		d.name_zh = "Arcade";
+		d.name_en = "Arcade";
+		d.icon = 0xE7FC;  // Game (Segoe Fluent Icons)
 		d.drain = 0.2f;
 		d.on_event = OnEvent;
 		g_app = g_api->RegisterApp(&d);
@@ -136,8 +149,10 @@ namespace
 		REX::INFO("registered with the phone as app {}", g_app);
 
 		std::error_code ec;
-		g_view = new NetView::App(*new PhoneHost(), std::filesystem::absolute(kHostExe, ec).wstring());
-		if (const auto* tasks = SFSE::GetTaskInterface()) tasks->AddPermanentTask([]() { g_view->OnGameFrame(); });
+		auto*           host = new PhoneHost();
+		const auto      log = [host](const std::string& a) { host->Log(a); };
+		g_arcade = new Arcade::App(*host, *new Arcade::WinPads(log), *new Arcade::WinSpeaker(log), std::filesystem::absolute(kFolder, ec));
+		if (const auto* tasks = SFSE::GetTaskInterface()) tasks->AddPermanentTask([]() { g_arcade->OnGameFrame(MenuOpen()); });
 	}
 }
 

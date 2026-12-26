@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace NetView
+namespace Arcade
 {
 	struct Image
 	{

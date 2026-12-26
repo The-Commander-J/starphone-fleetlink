@@ -1,12 +1,22 @@
-# StarPhone Browser (NetView), Testbuild
+# StarPhone Arcade, Testbuild
 
-Webseiten auf dem StarPhone Pro Max (Starfield). Eigenständiger Versuch auf diesem Zweig, unabhängig von Fleet Link.
+Handheld-Titel (Game Boy, Game Boy Color, Game Boy Advance) auf dem StarPhone Pro Max (Starfield). Eigenständiger
+Versuch auf diesem Zweig, unabhängig von Fleet Link.
 
-- `src/` SFSE-Plugin: App auf dem Telefon, Zeiger, Tasten, Messung
-- `host/` `NetViewHost.exe`: unsichtbare Seite in WebView2, liefert ihr Bild über gemeinsamen Speicher (`src/shared/link.h`)
-- `test/` App mit nachgebautem Telefon und echtem Host
+- `src/engine.*` ein Titel in mGBA (`lib/mgba`, statisch gelinkt)
+- `src/app.*` Liste, Ablauf, Bild, Tastenhilfe, Messung
+- `src/win/` Tastatur, Controller (XInput) und Ton (waveOut)
+- `test/` App mit nachgebautem Telefon und echten Titeln
 
-Zwei Wege für das Bild: Weg 1 `Windows.Graphics.Capture`, Weg 2 Screencast des Browsers (JPEG). Messwerte stehen in
-`Dokumente\My Games\Starfield\SFSE\Logs\StarPhoneBrowser.log`.
+Eigene Titel (`.gb`, `.gbc`, `.gba`) kommen nach `Data\SFSE\Plugins\StarPhoneArcade\Titles`. Der Speicher der Module liegt
+daneben in `Memory`. Messwerte: `Dokumente\My Games\Starfield\SFSE\Logs\StarPhoneArcade.log`.
 
-Benötigt SFSE, Address Library, StarPhone Pro Max und die WebView2-Laufzeit von Microsoft (bei Windows 11 dabei).
+| | Tastatur | Controller |
+|---|---|---|
+| Richtung | Pfeiltasten oder WASD | Steuerkreuz |
+| A / B | Enter oder K / Leertaste oder J | A / B |
+| Start / Select | Tab / X | Y / X |
+| L / R | Q / E | LB / RB |
+| Zurück zur Liste | Rücktaste | LT |
+
+Benötigt SFSE, Address Library und StarPhone Pro Max. Lizenzen: `assets/LICENSES.txt`.

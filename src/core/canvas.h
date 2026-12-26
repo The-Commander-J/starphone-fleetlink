@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-namespace NetView
+namespace Arcade
 {
 	struct Rgb
 	{
