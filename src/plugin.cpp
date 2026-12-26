@@ -1,9 +1,9 @@
 // StarPhone Arcade: the SFSE plugin. Gets the StarPhone Pro Max API (include/StarPhoneAPI.h), registers the app and
 // connects the phone to it (src/app.h). Test build: finds out how well handheld titles play on the phone.
 
+#include "SFSE/SFSE.h"  // first: it brings what the others need
 #include "RE/B/BSFixedString.h"
 #include "RE/U/UI.h"
-#include "SFSE/SFSE.h"
 
 #include "StarPhoneAPI.h"
 #include "app.h"
@@ -18,7 +18,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
-#include <string_arcade>
+#include <string_view>
 
 // kernel32 (no <windows.h>: CommonLibSF declares its own Windows types)
 extern "C" __declspec(dllimport) unsigned short __stdcall GetUserDefaultUILanguage();
@@ -55,7 +55,7 @@ namespace
 		{
 			if (HAS(LanguageCode)) {
 				const char* code = g_api->LanguageCode();
-				if (code && std::string_arcade(code) == "de") return true;
+				if (code && std::string_view(code) == "de") return true;
 			}
 			return (GetUserDefaultUILanguage() & 0x3FF) == 0x07;  // LANG_GERMAN
 		}
@@ -69,7 +69,7 @@ namespace
 			int   rotate = 0;
 			float aspect = 1.0f, inset[4] = { 0, 0, 0, 0 };  // left, top, right, bottom
 			if (const auto ini = Arcade::ReadFile(std::filesystem::path(kPhoneIni), 1u << 20)) {
-				static constexpr std::string_arcade kInsets[4] = { "screen_inset_left=", "screen_inset_top=", "screen_inset_right=", "screen_inset_bottom=" };
+				static constexpr std::string_view kInsets[4] = { "screen_inset_left=", "screen_inset_top=", "screen_inset_right=", "screen_inset_bottom=" };
 				for (auto line : Arcade::Split(*ini, '\n')) {
 					line = Arcade::Trim(line);
 					if (line.starts_with("screen_rotate=")) rotate = std::atoi(line.c_str() + 14);

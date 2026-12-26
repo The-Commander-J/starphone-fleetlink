@@ -137,7 +137,7 @@ namespace
 		if (!a.Load(a_rom, "") || !b.Load(a_rom, "")) return -1;
 		int n = 0;
 		for (int i = 0; i < 900; ++i) {
-			const uint32_t menu = i > 60 && i < 700 && i % 60 < 5 ? (i % 120 < 60 ? Arcade::kStart : Arcade::kA) : 0;
+			const uint32_t menu = i > 60 && i < 700 && i % 60 < 5 ? uint32_t(i % 120 < 60 ? Arcade::kStart : Arcade::kA) : 0u;
 			a.Frame(menu);
 			b.Frame(i >= 700 ? a_held : menu);
 			n += a.Picture() != b.Picture();

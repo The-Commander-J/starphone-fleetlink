@@ -31,8 +31,7 @@ jobs:
         shell: pwsh
         run: |
           cmake -S lib/mgba -B build/mgba -A x64 -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DUSE_STATIC_CRT=ON `
-            -DBUILD_LTO=OFF -DDISABLE_DEPS=ON -DDISABLE_FRONTENDS=ON -DENABLE_SCRIPTING=OFF -DENABLE_DEBUGGERS=OFF -DENABLE_GDB_STUB=OFF `
-            -DUSE_LUA=OFF -DUSE_LZMA=OFF -DBUILD_STATIC=ON -DBUILD_SHARED=OFF -DBUILD_QT=OFF -DBUILD_SDL=OFF
+            -DLIBMGBA_ONLY=ON -DBUILD_LTO=OFF
           if ($LASTEXITCODE -ne 0) { exit 1 }
           cmake --build build/mgba --config Release --parallel -- /v:m
           if ($LASTEXITCODE -ne 0) { exit 1 }
